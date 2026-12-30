@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Car Mod Maker</title>
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <strong id="title">Car Mod Maker</strong>
+  <nav id="steps" aria-label="Steps"></nav>
+  <span class="grow"></span>
+  <button id="b-home" class="quiet">Cars</button>
+  <button id="b-settings" class="quiet">Settings</button>
+  <button id="b-quit" class="quiet">Quit</button>
+</header>
+<main>
+  <section id="stage" aria-label="The car in 3D">
+    <canvas id="canvas"></canvas>
+    <div id="stage-tools"></div>
+    <div id="hint"></div>
+  </section>
+  <aside id="panel"></aside>
+</main>
+<div id="job" hidden></div>
+<div id="toast" role="status" hidden></div>
+<dialog id="dialog"></dialog>
+<script src="three.min.js"></script>
+<script src="viewer.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

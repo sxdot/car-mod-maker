@@ -1,0 +1,29 @@
+name: Build
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+      - run: pip install -r requirements.txt pyinstaller
+      - run: python -m unittest discover -s tests
+      - run: python -m PyInstaller --noconfirm packaging/car-mod-maker.spec
+      - name: The packaged app can run carkit
+        shell: bash
+        run: ./dist/car-mod-maker/car-mod-maker --carkit --help
+      - uses: actions/upload-artifact@v4
+        with:
+          name: car-mod-maker-${{ runner.os }}
+          path: dist/car-mod-maker

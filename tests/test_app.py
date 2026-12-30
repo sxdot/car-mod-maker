@@ -1,0 +1,336 @@
+"""Quick tests: no Blender, no game discs. Run: python3 -m unittest discover -s tests"""
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import tomllib
+import unittest
+import urllib.error
+import urllib.request
+import zipfile
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path[:0] = [str(ROOT), str(ROOT / 'carkit')]
+from carmaker import donors, guess, jobs, project as pj, server, tomlw
+
+
+def part(name, lo, hi, *mats):
+    return dict(name=name, lo=lo, hi=hi, faces=10, mats=list(mats))
+
+
+def car(tyre='tyre', rim='rim', extra=()):
+    """A plain 4 m car, nose at -y."""
+    out = [part('shell', [-0.9, -2, 0.2], [0.9, 2, 1.4], 'carpaint'), part('front lights', [-0.8, -2, 0.6], [0.8, -1.8, 0.8], 'headlight'),
+           part('rear lights', [-0.8, 1.8, 0.6], [0.8, 2, 0.8], 'taillight')]
+    for i, (x, y) in enumerate([(0.75, -1.3), (-0.75, -1.3), (0.75, 1.3), (-0.75, 1.3)]):
+        out.append(part(f'{tyre}{i}', [x - 0.1, y - 0.3, 0], [x + 0.1, y + 0.3, 0.6], 'black'))
+        out.append(part(f'{rim}{i}', [x - 0.09, y - 0.21, 0.09], [x + 0.09, y + 0.21, 0.51], 'alu'))
+        out.append(part(f'thing{i}', [x - 0.02, y - 0.13, 0.17], [x + 0.0, y + 0.13, 0.43], 'steel'))
+    return out + list(extra)
+
+
+def inspection(objects):
+    names = {m for o in objects for m in o['mats']}
+    return dict(objects=objects, materials={m: dict(base=[1, 1, 1, 1], alpha=1.0, blend=None, textures=[]) for m in names},
+                asset=dict(extras=dict(author='Ann (https://example.com/ann)', license='CC-BY-4.0 (http://x)', source='https://example.com/m')))
+
+
+class Temp(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.tmp = Path(t.name)
+        os.environ['CARMAKER_CONFIG'] = str(self.tmp / 'cfg')
+
+    def make(self, objects=None):
+        (self.tmp / 'm.glb').write_bytes(b'glTF')
+        p = pj.Project.create(self.tmp / 'cars/x', self.tmp / 'm.glb', 'Šmoda Ünit; 1992', 'Me')
+        (p.dir / 'work/inspection.json').write_text(json.dumps(inspection(objects or car())))
+        p.after_import()
+        return p
+
+
+class Toml(unittest.TestCase):
+    def test_round_trip(self):
+        doc = {'a': 1, 'x': {'s': 'q"\\\n\x7fé', 'b': True, 'f': 0.5, 'l': [[1, 2.5], [3, 4]], 'sub': {'k': 'v'}, 'rows': [{'n': 1, 'deep': {'z': 2}}, {'n': 2}]},
+               'paints': {'Red = "hot"': '#ff0000'}, 'm': [{'match': r'^a\.b$'}, {}], 'empty': {}}
+        self.assertEqual(tomllib.loads(tomlw.dumps(doc)), doc)
+
+
+class Guesses(unittest.TestCase):
+    def test_named_and_unnamed_wheels(self):
+        for names in (('tyre', 'rim'), ('Object_', 'Mesh_')):
+            r = guess.part_roles(car(*names))
+            self.assertEqual({r[f'{names[0]}{i}'] for i in range(4)}, {'tyre'}, names)
+            self.assertEqual({r[f'{names[1]}{i}'] for i in range(4)}, {'rim'}, names)
+            self.assertEqual({r[f'thing{i}'] for i in range(4)}, {'wheel'}, names)
+            self.assertEqual(r['shell'], 'body')
+
+    def test_lookalikes_stay_on_the_body(self):
+        r = guess.part_roles(car(extra=[part('trim', [-0.9, -1, 0.2], [0.9, 1, 0.5], 'x'), part('steering_wheel', [0.2, -0.4, 0.3], [0.6, -0.3, 0.7], 'x'),
+                                        part('door rubber', [0.7, -0.5, 0.5], [0.9, 0.5, 1.0], 'int_rubber'), part('ground_shadow', [-3, -5, 0], [3, 5, 0], 'x')]))
+        self.assertEqual([r[n] for n in ('trim', 'steering_wheel', 'door rubber', 'ground_shadow')], ['body', 'body', 'body', 'delete'])
+
+    def test_front(self):
+        objects = car()
+        roles = {'headlight': 'head', 'taillight': 'tail'}
+        self.assertEqual(guess.front(objects, roles), ('-y', True))
+        turned = [dict(o, lo=[-o['hi'][1], o['lo'][0], o['lo'][2]], hi=[-o['lo'][1], o['hi'][0], o['hi'][2]]) for o in objects]
+        self.assertEqual(guess.front(turned, roles), ('+x', True))
+        self.assertFalse(guess.front([o for o in objects if 'lights' not in o['name']], {})[1])
+
+    def test_materials(self):
+        for name, role in {'carPaint': 'paint', 'WindowGlass': 'glass', 'Tail_Light': 'tail', 'headlight_glass': 'glass', 'headlight': 'head', 'DRL': 'drl',
+                           'chrome_trim': 'chrome', 'interior_metal': 'plain', 'decals': 'livery', 'discovery': 'plain', 'break_light': 'tail'}.items():
+            self.assertEqual(guess.material_role(name), role, name)
+
+    def test_shared_beginning_is_ignored(self):
+        names = ['Vehicle_Exterior_mm_' + x for x in ('ext', 'misc', 'windows', 'lights')]
+        self.assertEqual(list(guess.material_roles({n: {} for n in names}).values()), ['paint', 'plain', 'glass', 'head'])
+
+    def test_plain_lights_do_not_tell_the_front(self):
+        objects = [o for o in car() if o['name'] != 'front lights']
+        self.assertFalse(guess.front([dict(o, name='x', mats=['lights']) if o['name'] == 'rear lights' else o for o in objects], {'lights': 'head'})[1])
+
+    def test_role_names_mean_their_role_to_carkit(self):
+        """The new material names must hold their own role's words and nobody else's, in the order the games read them."""
+        order = [('paint', ('paint', 'body')), ('glass', ('glass', 'window')), ('chrome', ('chrome', 'metal')), ('tail', ('brake', 'tail')), ('lamp', ('head', 'lamp', 'light'))]
+        for role, stem in guess.ROLES.items():
+            got = next((r for r, words in order for w in words if w in stem), 'plain')
+            self.assertEqual(got, {'livery': 'plain', 'head': 'lamp', 'drl': 'lamp'}.get(role, role))
+
+
+class Projects(Temp):
+    def test_new_project_makes_a_file_carkit_reads(self):
+        p = self.make()
+        p.change({'set': {'maker.name': 'Ferrari', 'maker.country_name': 'Italy', 'source.wheelbase_m': 2.6, 'gt3r.car.donor': 'a', 'gt4r.car.donor': 'b'}, 'kind': 'race'})
+        d = tomllib.loads((p.dir / 'car.toml').read_text(encoding='utf-8'))
+        self.assertRegex(d['project']['label'], r'^[a-z0-9_]{1,24}$')
+        self.assertNotIn(';', d['project']['title'])
+        self.assertEqual((d['source']['front'], d['maker']['region'], d['maker']['country'], d['maker']['gt3r'], d['maker']['gt4r']), ('-y', 'it', 'IT', True, True))
+        self.assertEqual((d['gt3r']['car']['category'], d['gt4r']['car']['category'], d['car']['maker']), ('race', 'racing', 'Ferrari'))
+        self.assertIn('Ann (https://example.com/m), licensed CC-BY-4.0', d['credits']['readme'])
+        for key, names in (('tyres', ['tyre0']), ('rim', ['rim3']), ('wheels', ['thing1', 'rim0', 'tyre2'])):
+            for n in names:
+                self.assertRegex(n, d['source']['parts'][key])
+            self.assertNotRegex('shell', d['source']['parts'][key])
+        first = lambda key: next(r for r in d['materials'] if re.search(r['match'], key, re.I))
+        self.assertEqual([first(k)['name'] for k in ('shell/carpaint', 'rim/alu', 'front lights/headlight')], ['paint_body', 'metal_shiny', 'head_lamp'])
+        self.assertFalse(any(must for k in p.todo().values() for must, _ in k))
+
+    def test_nothing_in_the_form_can_break_the_project(self):
+        p = self.make()
+        for path in ('project.title', 'project.mod', 'project.label', 'source.file', 'raw.x', 'car'):
+            with self.assertRaises(pj.ProjectError):
+                p.change({'set': {path: ''}})
+        p.change({'set': {'car.name': '', 'credits.version': '', 'wheel.brand': ''}})
+        self.assertEqual(p.car_toml()['car']['name'], p.doc['project']['title'])
+        pj.Project(p.dir)
+
+    def test_makers(self):
+        p = self.make()
+        for name, bring in (('Volkswagen', (False, False)), ('Citroën', (False, False)), ('Mercedes', (False, False)), ('Volvo', (True, False)), ('Koenigsegg', (True, True))):
+            p.change({'set': {'maker.name': name}})
+            d = p.car_toml()
+            self.assertEqual((d['maker']['gt3r'], d['maker']['gt4r']), bring, name)
+        self.assertNotIn('maker', p.doc.get('gt4r', {}).get('car', {}))      # Mercedes' GT4 spelling must not stick to the next maker
+
+    def test_part_with_its_own_material_and_odd_names(self):
+        p = self.make(car(extra=[part('Flap (1)|a+b', [0, 0, 1], [0.1, 0.1, 1.1], 'carpaint')]))
+        p.change({'only_part': {'Flap (1)|a+b': {'role': 'glass', 'alpha': 0.5}}})
+        rules = p.car_toml()['materials']
+        first = lambda key: next(r for r in rules if re.search(r['match'], key, re.I))
+        self.assertEqual((first('Flap (1)|a+b/carpaint')['alpha'], first('shell/carpaint')['name']), (0.5, 'paint_body'))
+
+    def test_measures_come_from_the_body_unless_given(self):
+        p = self.make()
+        (p.dir / 'work/conversion.json').write_text(json.dumps(dict(length_m=4.0, width_m=1.7, height_m=1.4, track_front_m=1.42, track_rear_m=1.46)))
+        p.change({'set': {'source.wheelbase_m': 2.47, 'body.width_mm': 1680}})
+        b = p.car_toml()['body']
+        self.assertEqual((b['wheelbase_mm'], b['length_mm'], b['width_mm'], b['front_track_mm']), (2470, 4000, 1680, 1420))
+        self.assertNotIn('length_mm', p.doc['body'])
+
+    def test_engine_needs_all_figures(self):
+        p = self.make()
+        p.change({'set': {'engine.power_ps': 100}})
+        self.assertNotIn('engine', p.car_toml())
+        p.change({'set': {'engine.power_rpm': 6000, 'engine.torque_nm': 150, 'engine.torque_rpm': 4000, 'engine.redline_rpm': 7000}})
+        self.assertIn('engine', p.car_toml())
+        self.assertEqual(p.car_toml()['powertrain']['max_rpm'], 7000)       # carkit's top speed fit needs the section
+
+    def test_hand_made_project_keeps_what_the_app_does_not_know(self):
+        d = self.tmp / 'old'
+        (d / 'work').mkdir(parents=True)
+        text = '''# note
+[project]
+title = "T"
+mod = "t"
+label = "t"
+model = "t"
+[source]
+file = "a.glb"
+front = "-y"
+wheelbase_m = 2.6
+[source.parts]
+tyres = "^tyre"
+wheels = "^(tyre|rim|thing)"
+rim = "^rim0"
+[[materials]]
+match = "headlight"
+name = "head_lamp_x"
+alpha = 0.7
+[[materials]]
+match = ".*"
+name = "paint_body"
+[air_brake]
+mode = "speed"
+[[lamps.head]]
+at = [[0.5, 0.6, 1.9]]
+color = [1, 1, 1]
+power = 9
+[credits]
+readme = "mine"
+'''
+        (d / 'car.toml').write_text(text)
+        (d / 'work/inspection.json').write_text(json.dumps(inspection(car())))
+        p = pj.Project(d); p.after_import()
+        old, new = tomllib.loads(text), tomllib.loads((d / 'car.toml').read_text())
+        self.assertEqual(new, old)
+        self.assertEqual((d / 'car.toml.before-app').read_text(), text)
+        self.assertEqual({r['name']: r['role'] for r in p.materials()}['headlight'], 'head')
+        p.change({'materials': {'taillight': {'role': 'tail'}}, 'parts': {'rim1': 'rim'}})
+        new = tomllib.loads((d / 'car.toml').read_text())
+        self.assertEqual((new['materials'][0]['name'], new['materials'][1:]), ('tail_lamp', old['materials']))
+        self.assertRegex('rim1', new['source']['parts']['rim'])
+        self.assertEqual((new['air_brake'], new['credits'], new['lamps']), (old['air_brake'], old['credits'], old['lamps']))
+
+    def test_reopening_loses_nothing_and_hand_edits_win(self):
+        p = self.make()
+        p.change({'set': {'maker.name': 'Mercedes', 'maker.country_name': 'Germany', 'engine.power_ps': 100}, 'lamps': [dict(kind='rear', at=[[0.6, 0.7, -1.9]])]})
+        q = pj.Project(p.dir)
+        self.assertEqual((q.doc, q.app), (p.doc, p.app))
+        q.save()
+        f = p.dir / 'car.toml'
+        f.write_text(f.read_text(encoding='utf-8').replace('Germany', '').replace('name = "head_lamp"', 'name = "head_lamp_mine"') + '\n[night]\nx = 1\n', encoding='utf-8')
+        want = tomllib.loads(f.read_text(encoding='utf-8'))
+        r = pj.Project(p.dir); r.save()
+        self.assertEqual(tomllib.loads(f.read_text(encoding='utf-8')), want)
+        self.assertEqual((r.app['made_here'], r.app['parts']['tyre0'], len(r.lamp_list())), (False, 'tyre', 1))
+
+    def test_side_files_and_zip(self):
+        src = self.tmp / 'dl'; (src / 'tex').mkdir(parents=True)
+        (self.tmp / 'secret.png').write_bytes(b'x'); (src / 'a.bin').write_bytes(b'b'); (src / 'tex/a b.png').write_bytes(b'p')
+        (src / 's.gltf').write_text(json.dumps(dict(buffers=[dict(uri='a.bin')], images=[dict(uri='tex/a%20b.png'), dict(uri='../secret.png')])))
+        refs = self.tmp / 'refs'; pj.bring_in(src / 's.gltf', refs)
+        self.assertEqual({f.relative_to(refs).as_posix() for f in refs.rglob('*') if f.is_file()}, {'s.gltf', 'a.bin', 'tex/a b.png'})
+        with zipfile.ZipFile(self.tmp / 'k.zip', 'w') as z:
+            z.writestr('../../out.txt', 'x'); z.writestr('car/collider.kn5', 'c' * 99); z.writestr('car/car.kn5', 'd')
+        self.assertEqual(pj.bring_in(self.tmp / 'k.zip', self.tmp / 'r2').name, 'car.kn5')
+        self.assertFalse((self.tmp / 'out.txt').exists() or (self.tmp.parent / 'out.txt').exists())
+
+    def test_failed_start_leaves_nothing(self):
+        (self.tmp / 'x.txt').write_text('x')
+        with self.assertRaises(pj.ProjectError):
+            pj.Project.create(self.tmp / 'cars/y', self.tmp / 'x.txt', 'Y', '')
+        self.assertFalse((self.tmp / 'cars/y').exists())
+
+
+class Lamps(unittest.TestCase):
+    def test_round_trip(self):
+        lamps = {'head': [dict(at=[[0.5, 0.6, 1.9]], faces=[0, 0, 1], color=[1, 1, 1], power=12, scale=0.6)],
+                 'tail': [dict(at=[[0.6, 0.7, -1.9]], faces=[0, 0, -1], color=[1, 0, 0], power=4, scale=0.5), dict(at=[[0.7, 0.5, 1.9]], color=[1, 1, 1], power=4, scale=0.4, glow=True)],
+                 'brake': [dict(at=[[0.6, 0.7, -1.9]], faces=[0, 0, -1], color=[1, 0, 0], power=5, scale=0.9, fade=True)]}
+        entries = pj.lamps_from_toml(lamps)
+        self.assertEqual([e['kind'] for e in entries], ['head', 'rear', 'drl'])
+        self.assertEqual(pj.lamps_to_toml(entries), lamps)
+
+    def test_carkit_takes_them(self):
+        import carkit
+        made = pj.lamps_to_toml([pj.clean_lamp(dict(kind=k, at=[[0.5, 0.6, 1.9]], faces=[0, 0, 1])) for k in pj.LAMP_KINDS])
+        self.assertEqual(set(carkit.lamp_lines(made)), {'head', 'tail', 'brake'})
+
+    def test_bad_place(self):
+        for at in ([], [[1, 2]], [[1, 2, 'x']], [[1, 2, float('nan')]], None):
+            with self.assertRaises(pj.ProjectError):
+                pj.clean_lamp(dict(kind='head', at=at))
+
+    def test_headlamps_at_the_back(self):
+        lamp = lambda kind, z: pj.clean_lamp(dict(kind=kind, at=[[0.6, 0.7, z]]))
+        self.assertEqual([(x['kind'], x['at'][0][2]) for x in jobs.sort_lamps([lamp('head', -1.8), lamp('head', 1.9), lamp('rear', -1.79)])], [('head', 1.9), ('rear', -1.79)])
+        self.assertEqual([x['kind'] for x in jobs.sort_lamps([lamp('head', -1.8)])], ['rear'])
+
+
+@unittest.skipUnless(sys.platform.startswith('linux'), 'Linux processes')
+class Stopping(unittest.TestCase):
+    def test_a_child_in_a_group_of_its_own_ends_too(self):
+        p = subprocess.Popen(['sh', '-c', 'timeout 60 sleep 61.5 & echo $!; wait'], stdout=subprocess.PIPE, text=True, start_new_session=True)
+        child = int(p.stdout.readline())
+        time.sleep(0.3)
+        jobs.end_session(p.pid); p.wait(5); p.stdout.close()
+        for _ in range(50):
+            f = Path(f'/proc/{child}/stat')
+            try:
+                if f.read_text().rsplit(')', 1)[1].split()[0] == 'Z':
+                    return
+            except OSError:
+                return
+            time.sleep(0.05)
+        self.fail('still running')
+
+
+class Donors(unittest.TestCase):
+    def test_gt4_list(self):
+        got = donors.parse_gt4("722 cars, Gran Turismo 4\nac_427_sc_66                 AC Cars          AC Cars 427 S/C '66                          1966   478 HP  1311 kg FR  Cr. 423,200\n"
+                               "clk_gtr_race_98              Mercedes-Benz    AMG Mercedes CLK-GTR Race Car '98            1998     0 HP     0 kg --  Cr. 3,500,000 (not for sale)\n")
+        self.assertEqual([(c['label'], c['maker'], c['year'], c['kg'], c['drive']) for c in got], [('ac_427_sc_66', 'AC Cars', 1966, 1311, 'FR'), ('clk_gtr_race_98', 'Mercedes-Benz', 1998, 0, '')])
+
+    def test_driven_wheels_come_first(self):
+        base = dict(maker='', year=2000, wheelbase=2500, turbo=None)
+        same, near = dict(base, drive='MR', hp=300, kg=1300), dict(base, drive='FF', hp=250, kg=1250)
+        self.assertLess(donors.distance(same, dict(drive='MR', hp=250, kg=1250)), donors.distance(near, dict(drive='MR', hp=250, kg=1250)))
+
+
+class Server(Temp):
+    def setUp(self):
+        super().setUp()
+        self.app = server.App()
+        self.app.server = ThreadingHTTPServer(('127.0.0.1', 0), server.handler(self.app))
+        threading.Thread(target=self.app.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.app.server.server_close); self.addCleanup(self.app.server.shutdown)
+        self.url = f'http://127.0.0.1:{self.app.server.server_port}'
+
+    def ask(self, path, body=None, **headers):
+        r = urllib.request.Request(self.url + path, None if body is None else json.dumps(body).encode(), headers)
+        try:
+            with urllib.request.urlopen(r) as a:
+                return a.status, a.read()
+        except urllib.error.HTTPError as e:
+            with e:
+                return e.code, e.read()
+
+    def test_only_our_page_gets_in(self):
+        key = {'X-Key': self.app.key}
+        self.assertEqual(self.ask('/api/state', {}, **key)[0], 200)
+        self.assertEqual(self.ask('/api/state', {})[0], 403)
+        self.assertEqual(self.ask('/api/state', {}, **key, Host='evil.example')[0], 403)
+        self.assertEqual(self.ask('/api/server', {}, **key)[0], 403)
+        self.assertEqual(self.ask('/', Host='evil.example')[0], 403)
+        self.assertEqual(self.ask('/file/view')[0], 403)
+        self.assertEqual(self.ask('/../server.py')[0], 404)
+        self.assertEqual(self.ask('/app.js')[0], 200)
+
+    def test_mistakes_get_words_not_a_crash(self):
+        key = {'X-Key': self.app.key}
+        for name, body in (('open', {'path': '/nowhere'}), ('change', {}), ('start', {'kind': 'x'}), ('new', {'title': '', 'source': ''}), ('donors', {'game': 'gt3r'})):
+            code, text = self.ask('/api/' + name, body, **key)
+            self.assertEqual(code, 400); self.assertTrue(json.loads(text)['error'])
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -1,0 +1,407 @@
+'use strict';
+const KEY = location.hash.slice(1), $ = id => document.getElementById(id);
+const STEPS = [['parts', 'Wheels'], ['materials', 'Materials'], ['details', 'Details'], ['lamps', 'Lamps'], ['finish', 'Finish']];
+const PARTS = [['body', 'Body', '#9aa5b1'], ['tyre', 'Tyre', '#2b2f36'], ['rim', 'Rim', '#e0a526'], ['wheel', 'Brakes, hubs', '#8a5bd1'], ['delete', 'Remove', '#cf3f35']];
+const ROLES = [['paint', 'Paint (dealer colours)', '#2f7fd6'], ['livery', 'Livery, decals', '#d667b5'], ['glass', 'Glass', '#62c3d9'], ['chrome', 'Chrome, metal', '#d0d5da'],
+  ['head', 'Headlamp', '#ffe27a'], ['tail', 'Tail or brake lamp', '#e2382c'], ['drl', 'Running light', '#ffffff'], ['plain', 'Plain (trim, interior)', '#6b7480']];
+const LAMPS = [['head', 'Headlamp', '#ffd84d'], ['rear', 'Tail and brake lamp', '#ff2a1a'], ['tail', 'Tail lamp only', '#ff6a5a'], ['brake', 'Brake lamp only', '#b80f00'], ['drl', 'Running light', '#ffffff']];
+let S = null, P = null, step = 'parts', chosen = new Set(), chosenMaterial = null, onlyPart = false, hidden = new Set(), ownLook = false;
+let lampAt = -1, lampTool = null, shown = '', timer = null, jobLines = [], jobNext = 0;
+
+function el(tag, props = {}, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
+    else if (k === 'class') e.className = v;
+    else if (k in e && k !== 'list') e[k] = v; else if (v !== null && v !== undefined) e.setAttribute(k, v);
+  }
+  e.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
+  return e;
+}
+const fill = (node, kids) => node.replaceChildren(...kids.flat(3).filter(k => k !== null && k !== undefined && k !== false));
+const button = (text, onclick, cls = '', more = {}) => el('button', {type: 'button', class: cls, onclick, ...more}, text);
+const soft = (...t) => el('p', {class: 'soft'}, ...t);
+let toastTimer;
+function toast(text) { const t = $('toast'); t.textContent = text; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => t.hidden = true, 9000); }
+
+async function call(name, body = {}) {
+  let r;
+  try { r = await fetch('/api/' + name, {method: 'POST', headers: {'X-Key': KEY, 'Content-Type': 'application/json'}, body: JSON.stringify(body)}); }
+  catch { throw new Error('Car Mod Maker is no longer running. Start it again.'); }
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'That did not work.');
+  return j;
+}
+const guard = f => async (...a) => { try { return await f(...a); } catch (e) { toast(e.message); } };
+let saving = Promise.resolve();
+/* Changes are sent one after the other, so a slow one can never undo a later one. */
+function change(body, redraw = true) {
+  saving = saving.then(async () => { try { P = await call('change', body); steps(); if (redraw) render(); else restyle(); } catch (e) { toast(e.message); P = (await call('state')).project; render(); } });
+  return saving;
+}
+const file = what => `/file/${what}?key=${KEY}&t=${Date.now()}`;
+const at = (o, path) => path.split('.').reduce((x, k) => x && x[k], o);
+const mb = n => n > 1e6 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
+
+// ------------------------------------------------------------------ start, home
+async function refresh() { S = await call('state'); P = S.project; render(); if (S.job && S.job.state === 'running') watch(); }
+
+function steps() {
+  $('title').textContent = P ? P.doc.project.title : 'Car Mod Maker';
+  $('b-home').hidden = !P;
+  $('steps').replaceChildren(...(P && P.imported ? STEPS.map(([k, name], i) => {
+    const must = (P.todo[k] || []).some(t => t[0]);
+    return button('', () => go(k), step === k ? 'on' : '', {title: must ? name + ': something is still missing' : null, 'aria-current': step === k ? 'step' : null});
+  }) : []));
+  if (P && P.imported) [...$('steps').children].forEach((b, i) => { const [k, name] = STEPS[i]; b.append(`${i + 1} ${name}`); if ((P.todo[k] || []).some(t => t[0])) b.append(el('span', {class: 'mark'}, ' •')); });
+}
+function go(k) { step = k; lampTool = null; ownLook = false; $('panel').scrollTop = 0; render(); }
+
+function render() {
+  steps();
+  const home = !P || !P.imported;
+  document.body.classList.toggle('home', home);
+  const top = $('panel').scrollTop;
+  fill($('panel'), home ? (P ? reading() : start()) : {parts: partsStep, materials: materialsStep, details: detailsStep, lamps: lampsStep, finish: finishStep}[step]());
+  $('panel').scrollTop = top;
+  if (home) { shown = ''; Viewer.clear(); return; }
+  stage();
+}
+
+function start() {
+  const trouble = Object.keys(S.problems), title = el('input', {placeholder: 'Volkswagen Golf GTI 1992', maxLength: 60});
+  const src = el('input', {placeholder: 'A .glb, .gltf, .fbx, .obj, .dae, .kn5 or .blend file, or a .zip'});
+  const make = guard(async () => { S = await call('new', {title: title.value, source: src.value}); P = S.project; step = 'parts'; chosen.clear(); render(); watch(); });
+  return [
+    el('h1', {}, 'Make a car mod from a 3D model'),
+    el('p', {}, 'You point at the wheels, paint and lamps on the car, fill in its real figures, and get a mod for GT3 Revisited and one for GT4 Revisited.'),
+    trouble.length ? el('p', {class: S.problems.blender ? 'bad' : 'warn'}, S.problems.blender || 'Some game tools or discs are not set yet. You need them to choose donor cars and to check the mods. ', ' ', button('Open Settings', settingsDialog)) : null,
+    el('h2', {}, 'New car'),
+    el('div', {class: 'fields'},
+      el('label', {class: 'f full'}, 'Name, with the year', title),
+      el('div', {class: 'full'}, el('label', {class: 'f'}, '3D model', src), el('div', {class: 'row'}, button('Browse…', () => browse({types: ['.glb', '.gltf', '.fbx', '.obj', '.dae', '.kn5', '.blend', '.zip'], start: src.value, title: 'Choose the 3D model', done: p => src.value = p})))),
+    ),
+    soft('Only share a car if its model\'s licence allows it. Models taken from other games may not be shared.'),
+    el('div', {class: 'row'}, button('Start', make, 'main', {disabled: !!S.problems.blender})),
+    el('h2', {}, 'Open a car'),
+    S.recent.length ? el('div', {class: 'list'}, S.recent.map(r => el('button', {class: 'item', title: r.path, onclick: () => openCar(r.path)}, el('span', {class: 'name'}, r.name)))) : soft('Cars you make are listed here.'),
+    el('div', {class: 'row'}, button('Open another folder…', () => browse({types: 'dir', start: S.settings.projects, title: 'Choose a car project', done: openCar}))),
+    soft('Projects made with carkit (a folder with a car.toml) open too.')];
+}
+const openCar = guard(async path => { S = await call('open', {path}); P = S.project; step = 'parts'; chosen.clear(); hidden.clear(); render(); if (!P.imported) run('read'); });
+
+function reading() {
+  return [el('h1', {}, P.doc.project.title), el('p', {}, 'The model has to be read before you can work on it.'),
+    el('div', {class: 'row'}, button('Read the model', () => run('read'), 'main'), button('Back', () => $('b-home').click()))];
+}
+
+// ------------------------------------------------------------------ long steps
+const run = guard(async kind => { await saving; const j = await call('start', {kind}); jobLines = []; jobNext = 0; showJob(j); watch(); });
+function watch() { clearTimeout(timer); timer = setTimeout(poll, 400); }
+async function poll() {
+  let j;
+  try { j = await call('progress', {since: jobNext}); } catch (e) { toast(e.message); return; }
+  if (j.next < jobNext) { jobLines = []; jobNext = 0; return watch(); }
+  jobLines.push(...j.lines); jobNext = j.next; showJob(j);
+  if (j.state === 'running') return watch();
+  jobNext = 0; const log = jobLines; jobLines = [];
+  if (j.state === 'done') { $('job').hidden = true; shown = ''; if (j.kind === 'convert' && step !== 'finish') step = 'lamps'; }
+  else { jobLines = log; showJob(j); }
+  try { await refresh(); } catch (e) { toast(e.message); }
+}
+function showJob(j) {
+  const box = $('job'), open = box.querySelector('pre') !== null && !box.querySelector('pre').hidden;
+  const log = el('pre', {hidden: !(open || j.state === 'failed')}, jobLines.slice(-400).join('\n'));
+  box.replaceChildren(el('div', {class: 'row'},
+    j.state === 'running' ? el('progress') : null,
+    el('span', {class: 'wide ' + (j.state === 'failed' ? 'bad' : '')}, j.state === 'running' ? (j.step || 'Starting') + '…' : j.error || 'Stopped.'),
+    button('Messages', () => { log.hidden = !log.hidden; log.scrollTop = 1e9; }),
+    j.state === 'running' ? button('Stop', guard(() => call('stop'))) : button('Close', () => box.hidden = true)), log);
+  box.hidden = false; log.scrollTop = 1e9;
+}
+const busy = () => !$('job').hidden && $('job').querySelector('progress');
+
+// ------------------------------------------------------------------ the 3D view of each step
+const stage = guard(async () => {
+  const c = P.converted, body = step === 'lamps' || step === 'finish';
+  const want = body ? (c ? 'body' : '') : 'view', id = want && want + P.dir + (body ? JSON.stringify(c.materials) + c.scale : '');
+  tools();
+  if (id !== shown) {
+    shown = id;
+    if (want) { await Viewer.load(file(want)); if (id !== shown) return; } else Viewer.clear();
+  }
+  Viewer.up(body ? 'z' : (P.doc.source.up || 'z').replace('+', ''));
+  restyle();
+});
+const colourOf = (list, k) => (list.find(x => x[0] === k) || list[0])[2];
+function materialPick(name, part) { const o = P.app.only_part[part]; return o || P.materials.find(m => m.name === name) || {role: 'plain'}; }
+function restyle() {
+  if (!P || !P.imported) return;
+  const roles = Object.fromEntries(P.parts.map(p => [p.name, p.role]));
+  if (step === 'parts' || step === 'details') Viewer.paint(u => ({color: ownLook || step === 'details' ? null : colourOf(PARTS, roles[u.part] || 'body'), on: step === 'parts' && chosen.has(u.part), show: !hidden.has(u.part) && !(step === 'details' && roles[u.part] === 'delete'), see: roles[u.part] === 'delete' ? 0.35 : 0}));
+  else if (step === 'materials') Viewer.paint(u => { const r = materialPick(u.material, u.part).role;
+    return {color: ownLook ? null : colourOf(ROLES, r), see: r === 'glass' ? 0.4 : 0, on: onlyPart ? chosen.has(u.part) : u.material === chosenMaterial, show: roles[u.part] !== 'delete' && !hidden.has(u.part)}; });
+  else Viewer.paint(() => ({color: null}));
+  const marks = [];
+  if (step === 'parts' && P.doc.source.front) {
+    const b = Viewer.bounds(Viewer.parts().filter(m => roles[m.userData.part] !== 'delete')).applyMatrix4(Viewer.rootMatrix()), s = b.getSize(new THREE.Vector3()), m = b.getCenter(new THREE.Vector3());
+    const d = {'-y': [0, 0, 1], '+y': [0, 0, -1], y: [0, 0, -1], '+x': [1, 0, 0], x: [1, 0, 0], '-x': [-1, 0, 0]}[P.doc.source.front], L = Math.abs(d[0]) * s.x + Math.abs(d[2]) * s.z;
+    if (!b.isEmpty()) marks.push(Viewer.pointer([m.x + d[0] * L * 0.2, b.max.y + s.y * 0.12, m.z + d[2] * L * 0.2], d, L * 0.45, 0xff7a00));
+  }
+  if (step === 'lamps' || step === 'finish') {
+    const c = P.converted;
+    if (c) for (const k of ['fl', 'fr', 'rl', 'rr']) marks.push(Viewer.tyre(c.hubs_gltf[k], c.tyre_radius_m[k], c.tyre_width_m[k]));
+    if (step === 'lamps') P.lamps.forEach((l, i) => {
+      if (!l.at) return;
+      const f = l.faces || [0, 0, 1], sc = Array.isArray(l.scale) ? l.scale[0] : l.scale || 0.6;
+      for (const p of l.at) for (const x of l.mirror !== false && Math.abs(p[0]) > 0.001 ? [1, -1] : [1]) {
+        const q = [x * p[0], p[1], p[2]];
+        marks.push(Viewer.ball(q, 0.02 + 0.045 * Math.min(sc, 1.5), colourOf(LAMPS, l.kind), i !== lampAt && lampAt >= 0));
+        if (i === lampAt) marks.push(Viewer.arrow(q, [x * f[0], f[1], f[2]], 0.3, 0xff7a00));
+      }
+    });
+  }
+  Viewer.marks(marks);
+}
+function tools() {
+  const views = step === 'lamps' || step === 'finish' || !P.doc.source.front ? 0 : {'-y': 0, '+y': Math.PI, y: Math.PI, '+x': Math.PI / 2, x: Math.PI / 2, '-x': -Math.PI / 2}[P.doc.source.front];
+  fill($('stage-tools'), [button('Front', () => Viewer.look(views, 0.12)), button('Side', () => Viewer.look(views + Math.PI / 2, 0.12)), button('Back', () => Viewer.look(views + Math.PI, 0.12)), button('Fit', Viewer.fit),
+    step === 'parts' || step === 'materials' ? button('Model\'s own look', e => { ownLook = !ownLook; e.target.classList.toggle('on', ownLook); restyle(); }, ownLook ? 'on' : '') : null,
+    (step === 'parts' || step === 'materials') ? button('Hide selected', () => { selectedParts().forEach(n => hidden.add(n)); chosen.clear(); render(); }, '', {id: 'b-hide'}) : null,
+    hidden.size ? button('Show hidden', () => { hidden.clear(); render(); }) : null]);
+  $('hint').textContent = {parts: 'Click a part to choose it. Ctrl+click adds more. Drag to turn, right-drag to move, scroll to zoom.', materials: 'Click the car to choose a material.', details: '', finish: '',
+    lamps: lampTool ? 'Click the lamp on the car.' : 'Drag to turn, right-drag to move, scroll to zoom.'}[step];
+}
+const selectedParts = () => step === 'materials' && !onlyPart ? (P.materials.find(m => m.name === chosenMaterial) || {parts: []}).parts : [...chosen];
+Viewer.onpick = (hit, more) => {
+  if (!P || !P.imported) return;
+  if (step === 'parts' || (step === 'materials' && onlyPart)) {
+    if (!more) chosen.clear();
+    if (hit) { if (more && chosen.has(hit.part)) chosen.delete(hit.part); else chosen.add(hit.part); }
+    render(); scrollTo();
+  } else if (step === 'materials') { chosenMaterial = hit ? hit.material : null; render(); scrollTo(); }
+  else if (step === 'lamps' && hit && lampTool) placeLamp(hit);
+};
+const scrollTo = () => { const x = $('panel').querySelector('.item.on'); if (x) x.scrollIntoView({block: 'nearest'}); };
+const legend = list => el('div', {class: 'key'}, list.map(([, name, c]) => el('span', {}, el('i', {class: 'dot', style: `background:${c}`}), name)));
+const todo = k => (P.todo[k] || []).length ? el('ul', {class: 'todo'}, P.todo[k].map(([must, t]) => el('li', {class: must ? 'bad' : 'warn'}, t))) : null;
+const next = k => el('div', {class: 'row', style: 'margin-top:20px'}, button('Next: ' + STEPS.find(s => s[0] === k)[1], () => go(k), 'main'));
+
+// ------------------------------------------------------------------ 1 wheels and direction
+function partsStep() {
+  const turn = by => () => { const ring = ['-y', '+x', '+y', '-x']; change({set: {'source.front': ring[(ring.indexOf(P.doc.source.front) + by + 4) % 4]}}); };
+  const set = r => () => { if (!chosen.size) return toast('Click a part of the car first.'); change({parts: Object.fromEntries([...chosen].map(n => [n, r]))}); };
+  const wheels = P.parts.filter(p => p.role !== 'body');
+  return [
+    el('h1', {}, 'Which way, and which wheels'),
+    el('p', {}, 'The games add their own tyres and spin the rims, so the wheels must come off the body.'),
+    P.app.front_sure === false ? el('p', {class: 'warn'}, 'The model does not say which end is the front. Please check the arrow.') : null,
+    el('div', {class: 'row'}, el('span', {class: 'wide'}, 'The orange arrow must point ahead of the nose.'), button('Turn round', turn(2)), button('Quarter turn', turn(1))),
+    el('label', {class: 'f'}, 'If the car lies on its side or roof, change its up direction', pick([['z', 'Standing on its wheels'], ['y', 'Turn 1'], ['-y', 'Turn 2'], ['-z', 'Upside down'], ['x', 'Turn 3'], ['-x', 'Turn 4']], (P.doc.source.up || 'z').replace('+', ''), v => change({set: {'source.up': v}}))),
+    el('h2', {}, 'Chosen parts are'),
+    el('div', {class: 'row'}, PARTS.map(([k, name, c]) => el('button', {type: 'button', onclick: set(k)}, el('i', {class: 'dot', style: `background:${c};display:inline-block;margin-right:6px`}), name))),
+    el('div', {class: 'row'}, button('Also choose the same part on the other wheels', alike, '', {disabled: !chosen.size})),
+    soft('Rim is the part that turns, spokes included. The front left one is used for all four. Use Remove for shadows, ground plates and stands.'),
+    todo('parts'),
+    el('h2', {}, `Wheel parts and removed parts (${wheels.length})`),
+    partList(wheels, 'None yet.'),
+    el('details', {open: P.parts.length < 30}, el('summary', {}, `Body parts (${P.parts.length - wheels.length})`), partList(P.parts.filter(p => p.role === 'body'), 'None.')),
+    next('materials')];
+}
+/* Long names often all begin alike: show only what tells them apart. */
+function shorten(names) {
+  if (names.length < 3) return n => n;
+  let p = names[0]; for (const n of names) while (!n.startsWith(p)) p = p.slice(0, -1);
+  p = p.slice(0, Math.max(...['_', ' ', ':', '.', '|', '/'].map(c => p.lastIndexOf(c))) + 1);
+  return p.length > 6 ? n => '…' + n.slice(p.length) : n => n;
+}
+const partList = (rows, none) => rows.length ? el('div', {class: 'list'}, rows.slice(0, 600).map(p => el('button', {type: 'button', class: 'item' + (chosen.has(p.name) ? ' on' : ''), title: p.name, onclick: e => { if (!(e.ctrlKey || e.metaKey || e.shiftKey)) chosen.clear(); chosen.has(p.name) ? chosen.delete(p.name) : chosen.add(p.name); render(); }},
+  el('i', {class: 'dot', style: `background:${colourOf(PARTS, p.role)}`}), el('span', {class: 'name'}, shorten(P.parts.map(x => x.name))(p.name))))) : soft(none);
+function alike() {
+  const box = {};
+  for (const m of Viewer.parts()) (box[m.userData.part] ||= new THREE.Box3()).union(m.geometry.boundingBox);
+  const s = n => box[n].getSize(new THREE.Vector3()), low = n => box[n].min.y;
+  for (const n of [...chosen]) {
+    if (!box[n]) continue;
+    const a = s(n), big = Math.max(a.x, a.y, a.z);
+    for (const m in box) { const b = s(m); if (Math.abs(b.y - a.y) < big * 0.05 && Math.abs(low(m) - low(n)) < big * 0.08 && (Math.abs(b.x - a.x) < big * 0.06 && Math.abs(b.z - a.z) < big * 0.06)) chosen.add(m); }
+  }
+  render();
+}
+
+// ------------------------------------------------------------------ 2 materials
+function pick(options, value, onchange, more = {}) { const s = el('select', {...more, onchange: e => onchange(e.target.value)}, options.map(([v, t]) => el('option', {value: v}, t))); s.value = value ?? ''; return s; }
+function materialsStep() {
+  const m = P.materials.find(x => x.name === chosenMaterial), part = onlyPart && chosen.size === 1 ? [...chosen][0] : null, own = part ? P.app.only_part[part] : null;
+  const now = part ? own || {role: 'plain'} : m;
+  const put = patch => { const v = {role: now.role, alpha: now.alpha, color: now.color, flat: now.flat, ...patch}; change(part ? {only_part: {[part]: v}} : {materials: {[m.name]: v}}); };
+  const textured = part ? true : m && m.textured;
+  return [
+    el('h1', {}, 'What everything is made of'),
+    el('p', {}, 'The first guesses come from the names in the model. Click the car and correct what is wrong.'),
+    legend(ROLES), todo('materials'),
+    el('label', {class: 'row'}, el('input', {type: 'checkbox', checked: onlyPart, onchange: e => { onlyPart = e.target.checked; chosen.clear(); chosenMaterial = null; render(); }}), 'Change one part only, not everything of the same material'),
+    now && (part || m) ? el('div', {},
+      el('h2', {}, part || m.name),
+      part && !own ? soft('This part follows its material. Choose something here to give it its own.') : null,
+      el('div', {class: 'fields'},
+        el('label', {class: 'f full'}, 'It is', pick([...(part && !own ? [['', 'The same as its material']] : []), ...ROLES], part && !own ? '' : now.role, v => v && put({role: v}))),
+        (!part || own) && now.role !== 'paint' && now.role !== 'livery' ? el('label', {class: 'f'}, 'Seen through', pick([['', now.role === 'glass' ? 'Automatic' : 'As in the model'], ['opaque', 'Not at all'], ['0.15', 'Almost clear'], ['0.3', 'Clear, a little tint'], ['0.55', 'Tinted'], ['0.8', 'Dark'], ...(textured ? [['texture', 'By its picture (soft)'], ['mask', 'By its picture (holes, grilles)']] : []),
+          ...(typeof now.alpha === 'number' && ![0.15, 0.3, 0.55, 0.8].includes(now.alpha) ? [[String(now.alpha), Math.round(now.alpha * 100) + '% solid']] : [])], String(now.alpha ?? ''), v => put({alpha: v === '' ? null : isNaN(v) ? v : +v}))) : null,
+        (!part || own) && now.role !== 'paint' && now.role !== 'livery' ? el('div', {}, el('label', {class: 'f'}, 'Colour'), el('div', {class: 'row', style: 'margin-top:3px'}, el('input', {type: 'color', 'aria-label': 'Colour', value: now.color || '#808080', onchange: e => put({color: e.target.value})}), now.color ? button('As in the model', () => put({color: null})) : el('span', {class: 'soft'}, 'As in the model'))) : null),
+      now.role === 'paint' && textured && (!part || own) ? el('label', {class: 'row'}, el('input', {type: 'checkbox', checked: !!now.flat, onchange: e => put({flat: e.target.checked})}), 'Leave out its picture, for clean paint') : null,
+      now.role === 'paint' && textured && !now.flat ? soft('Its picture is tinted with the dealer colour, so the picture should be white or grey. If the car has its colours in the picture, choose Livery.') : null,
+      part && own ? button('Follow its material again', () => change({only_part: {[part]: null}})) : null) : soft(onlyPart ? 'Click one part of the car.' : 'Nothing is chosen.'),
+    el('h2', {}, `Materials (${P.materials.length})`),
+    el('div', {class: 'list'}, P.materials.map(x => el('div', {class: 'item' + (x.name === chosenMaterial && !onlyPart ? ' on' : ''), onclick: e => { if (e.target.tagName === 'SELECT') return; onlyPart = false; chosen.clear(); chosenMaterial = x.name; render(); }},
+      el('i', {class: 'dot', style: `background:${colourOf(ROLES, x.role)}`}), el('span', {class: 'name', title: x.name}, shorten(P.materials.map(m => m.name))(x.name)),
+      pick(ROLES, x.role, v => { onlyPart = false; chosenMaterial = x.name; change({materials: {[x.name]: {role: v, alpha: x.alpha, color: x.color, flat: x.flat}}}); }, {'aria-label': 'What ' + x.name + ' is'})))),
+    next('details')];
+}
+
+// ------------------------------------------------------------------ 3 details
+function field(label, path, o = {}) {
+  const v = at(P.doc, path), num = o.num, shown_ = v === undefined ? '' : num ? +(v * (o.times || 1)).toFixed(4) : v;
+  const send = value => change({set: {[path]: value === '' ? null : num ? value / (o.times || 1) : value}}, false);
+  const input = o.options ? pick([...(o.none === false ? [] : [['', o.none || 'Not filled in']]), ...o.options], shown_, send)
+    : el('input', {value: shown_, type: num ? 'number' : 'text', step: 'any', min: num ? 0 : null, placeholder: o.hint || '', onchange: e => { if (num && e.target.value !== '' && !(+e.target.value >= 0)) return toast('That is not a number.'); send(num && e.target.value !== '' ? +e.target.value : e.target.value.trim()); }});
+  return el('label', {class: 'f' + (o.full ? ' full' : '')}, label, input);
+}
+function detailsStep() {
+  const mine = P.app.made_here, c = P.app.credits;
+  const paints = Object.entries(P.doc.paints || {}).map(([name, color]) => ({name, color}));
+  const sendPaints = () => change({paints});
+  const donor = (game, name) => el('div', {class: 'full'}, field(`Donor car in ${name}`, `${game}.car.donor`, {hint: 'its label'}), el('div', {class: 'row'}, button(`Choose from the ${name} disc…`, () => donorDialog(game, name))));
+  return [
+    el('h1', {}, 'The real car'),
+    el('p', {}, 'Look these up for the real car. What you leave empty comes from the donor car, and sizes from the model. The wheelbase is always needed.'),
+    todo('details'),
+    el('h2', {}, 'Name'),
+    el('div', {class: 'fields'}, field('Mod name', 'project.title', {full: true}), field('Name in the game', 'car.name', {hint: 'Golf GTI'}), field('Maker', 'maker.name', {hint: 'Volkswagen'}),
+      field('Year', 'car.year', {num: true}), field('Price in the game', 'car.price', {num: true, hint: 'as the donor'}),
+      mine ? field('Maker\'s country', 'maker.country_name', {options: S.countries.map(x => [x, x])}) : null,
+      mine ? el('label', {class: 'f'}, 'Kind of car', pick([['production', 'Road car'], ['race', 'Race car'], ['rally', 'Rally car']], P.app.kind, v => change({kind: v}))) : null,
+      mine ? el('label', {class: 'f full'}, 'Dealer', pick([['auto', 'Automatic: add a dealer only if the game has none for this maker'], ['bring', 'Always add this maker\'s dealer'], ['no', 'Never add a dealer']], P.app.dealer, v => change({dealer: v}))) : null),
+    el('h2', {}, 'Size and weight'),
+    el('div', {class: 'fields'}, field('Wheelbase, mm (needed)', 'source.wheelbase_m', {num: true, times: 1000}), field('Weight, kg', 'body.weight_kg', {num: true}), field('Weight on the front, %', 'body.front_weight_pct', {num: true}),
+      field('Length, mm', 'body.length_mm', {num: true}), field('Width, mm', 'body.width_mm', {num: true}), field('Height, mm', 'body.height_mm', {num: true}), field('Front track, mm', 'body.front_track_mm', {num: true}), field('Rear track, mm', 'body.rear_track_mm', {num: true})),
+    el('h2', {}, 'Engine'), soft('Fill in all five peak figures and a torque curve is made from them. The end of the curve is an estimate.'),
+    el('div', {class: 'fields'}, field('Power, PS', 'engine.power_ps', {num: true}), field('at rpm', 'engine.power_rpm', {num: true}), field('Torque, Nm', 'engine.torque_nm', {num: true}), field('at rpm', 'engine.torque_rpm', {num: true}),
+      field('Highest rpm', 'engine.redline_rpm', {num: true}), field('Breathing', 'engine.shape', {options: [['na', 'No turbo'], ['turbo', 'Turbo'], ['supercharged', 'Supercharger']], none: 'Not filled in'}),
+      field('Top speed, km/h', 'reference.top_speed_kmh', {num: true})),
+    el('h2', {}, 'Gears and tyres'),
+    el('div', {class: 'fields'}, field('Driven wheels', 'drivetrain.drive', {options: [['FF', 'Front (FF)'], ['FR', 'Rear, engine in front (FR)'], ['MR', 'Rear, engine in the middle (MR)'], ['RR', 'Rear, engine behind (RR)'], ['AWD', 'All four (AWD)']]}), field('Final drive', 'drivetrain.final_drive', {num: true}),
+      field('Gear ratios, first to last', 'drivetrain.gears', {hint: '3.46 2.12 1.44 1.13 0.91', full: true}), field('Front tyres', 'tires.front', {hint: '185/55R15'}), field('Rear tyres', 'tires.rear', {hint: '185/55R15'})),
+    el('h2', {}, 'Donor cars'), soft('The donor lends its engine sound, suspension and everything left empty. The best matches for the figures above come first.'),
+    el('div', {class: 'fields'}, donor('gt3r', 'GT3'), donor('gt4r', 'GT4')),
+    el('h2', {}, 'Paint colours'),
+    paints.map((p, i) => el('div', {class: 'row'}, el('input', {type: 'color', 'aria-label': 'Colour', value: p.color, onchange: e => { p.color = e.target.value; sendPaints(); }}), el('input', {class: 'wide', 'aria-label': 'Colour name', style: 'width:auto', value: p.name, onchange: e => { p.name = e.target.value; sendPaints(); }}), button('Remove', () => { paints.splice(i, 1); sendPaints(); }, '', {disabled: paints.length < 2}))),
+    el('div', {class: 'row'}, button('Add a colour', () => { let n = paints.length + 1; while (paints.some(p => p.name === 'Colour ' + n)) n++; paints.push({name: 'Colour ' + n, color: '#ffffff'}); sendPaints(); })),
+    c ? [el('h2', {}, 'Credits'), soft('These go into the mod. Check the model\'s page for its licence.'),
+      el('div', {class: 'fields'}, [['Model made by', 'author'], ['Its licence', 'licence'], ['Its web page', 'url'], ['Converted by (you)', 'converter']].map(([t, k]) => el('label', {class: 'f' + (k === 'url' ? ' full' : '')}, t, el('input', {value: c[k] || '', onchange: e => change({credits: {[k]: e.target.value}}, false)}))),
+        field('Mod version', 'credits.version'), field('Wheel maker', 'wheel.brand'))] : soft('The credits in this project\'s car.toml are kept as they are.'),
+    next('lamps')].flat();
+}
+async function donorDialog(game, name) {
+  await saving;
+  let cars;
+  try { cars = (await call('donors', {game})).cars; } catch (e) { return toast(e.message); }
+  const body = el('tbody'), search = el('input', {placeholder: 'Search by name, maker or year', oninput: () => list()});
+  const list = () => { const w = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    body.replaceChildren(...cars.filter(c => w.every(x => `${c.maker} ${c.name} ${c.year} ${c.label} ${c.drive}`.toLowerCase().includes(x))).slice(0, 80).map(c => el('tr', {class: 'pick', tabIndex: 0, onclick: () => use(c), onkeydown: e => e.key === 'Enter' && use(c)},
+      el('td', {}, `${c.maker} ${c.name.replace(new RegExp('^' + c.maker.replace(/[^\w ]/g, '\\$&') + ' ', 'i'), '')}`), el('td', {}, c.year || ''), el('td', {}, c.drive), el('td', {class: 'n'}, c.hp ? c.hp + ' PS' : ''), el('td', {class: 'n'}, c.kg ? c.kg + ' kg' : '')))); };
+  const use = c => { $('dialog').close(); change({set: {[`${game}.car.donor`]: c.label}}); };
+  list();
+  dialog(`Donor car from ${name}`, [search, el('div', {class: 'list', style: 'margin-top:10px;max-height:58vh'}, el('table', {}, body))]);
+  search.focus();
+}
+
+// ------------------------------------------------------------------ 4 lamps
+function convertBox(why) {
+  return [el('p', {}, why), todo('parts'), !P.doc.source.wheelbase_m ? el('p', {class: 'bad'}, 'The wheelbase is not filled in (step 3).') : null,
+    el('div', {class: 'row'}, button('Convert the body', () => run('convert'), 'main', {disabled: busy()})), soft('This takes a few minutes. Shading is baked into the paint.')];
+}
+function sizes() {
+  const c = P.converted, b = P.doc.body, off = [];
+  for (const [k, got, name] of [['length_mm', c.length_m, 'length'], ['width_mm', c.width_m, 'width'], ['height_mm', c.height_m, 'height']]) if (b[k] && Math.abs(got * 1000 - b[k]) / b[k] > 0.04) off.push(`${name} ${Math.round(got * 1000)} mm, not ${b[k]}`);
+  return [el('p', {class: 'soft'}, `Converted: ${Math.round(c.length_m * 1000)} × ${Math.round(c.width_m * 1000)} × ${Math.round(c.height_m * 1000)} mm, ${c.tris.toLocaleString()} triangles.`),
+    off.length ? el('p', {class: 'warn'}, `The size differs from the real car's: ${off.join('; ')}. Mirrors and aerials count here. If the length is off, check the wheelbase, or remove what does not belong to the body.`) : null,
+    c.problems.length ? el('ul', {class: 'todo'}, c.problems.map(p => el('li', {class: 'warn'}, p))) : null];
+}
+function lampsStep() {
+  const c = P.converted;
+  if (!c) return [el('h1', {}, 'Lamps'), ...convertBox('The body has to be converted to its real size before lamps can be placed on it.')];
+  const l = P.lamps[lampAt], save = list => change({lamps: list}), edit = patch => save(P.lamps.map((x, i) => i === lampAt ? {...x, ...patch} : x));
+  const scale = l ? Array.isArray(l.scale) ? l.scale[0] : l.scale || 0.6 : 0;
+  return [
+    el('h1', {}, 'Lamps'),
+    c.fresh ? null : [el('p', {class: 'warn'}, 'You changed the wheels or materials after this conversion.'), el('div', {class: 'row'}, button('Convert again', () => run('convert'), 'main'))],
+    el('p', {}, 'The lamps glow at night. Those found on the model are placed already: check them, and add the missing ones.'),
+    ...sizes(), todo('lamps'),
+    el('h2', {}, 'Add a lamp'),
+    el('div', {class: 'row'}, LAMPS.filter(x => ['head', 'rear', 'drl'].includes(x[0])).map(([k, name]) => button(name, () => { lampTool = lampTool === k ? null : k; lampAt = -1; render(); }, lampTool === k ? 'on' : ''))),
+    el('div', {class: 'row'}, button('Find the lamps again', () => { if (!P.lamps.length || confirm('This replaces the lamps in the list. Go on?')) { lampAt = -1; run('lamps'); } }, 'quiet')),
+    lampTool ? el('p', {class: 'good'}, lampTool === 'move' ? 'Click the lamp\'s new place on the car.' : 'Click it on the car. The other side is added by itself.') : null,
+    el('h2', {}, `Lamps (${P.lamps.length})`),
+    P.lamps.length ? el('div', {class: 'list'}, P.lamps.map((x, i) => el('button', {type: 'button', class: 'item' + (i === lampAt ? ' on' : ''), onclick: () => { lampAt = lampAt === i ? -1 : i; lampTool = null; render(); }},
+      el('i', {class: 'dot', style: `background:${colourOf(LAMPS, x.kind)}`}), el('span', {class: 'name'}, LAMPS.find(k => k[0] === x.kind)[1] + (x.ring ? ', ring' : x.strip ? ', strip' : '')), el('span', {class: 'soft'}, x.at ? (Math.abs(x.at[0][0]) < 0.001 || x.mirror === false ? 'one' : 'both sides') : 'written by hand')))) : null,
+    l && l.at ? el('div', {}, el('h2', {}, 'Chosen lamp'), el('div', {class: 'fields'},
+      el('label', {class: 'f'}, 'Kind', pick(LAMPS, l.kind, v => { const {color, power, brake, ...rest} = l; save(P.lamps.map((x, i) => i === lampAt ? {...rest, kind: v} : x)); })),
+      el('label', {class: 'f'}, `Size: ${scale}`, el('input', {type: 'range', min: 0.1, max: 2, step: 0.05, value: scale, onchange: e => { const {brake, ...rest} = l, k = +e.target.value; save(P.lamps.map((x, i) => i === lampAt ? {...rest, scale: Array.isArray(l.scale) ? [k, +(l.scale[1] * k / l.scale[0]).toFixed(3)] : k} : x)); }}))),
+      el('div', {class: 'row'}, button('Move', () => { lampTool = 'move'; render(); }), button('Face straight', () => edit({faces: l.at[0][2] >= 0 ? [0, 0, 1] : [0, 0, -1]})), button('Delete', () => { const i = lampAt; lampAt = -1; save(P.lamps.filter((_, k) => k !== i)); }))) : null,
+    next('finish')].flat();
+}
+function placeLamp(hit) {
+  const p = hit.at, side = Math.abs(p[0]) < 0.04 ? 0 : Math.sign(p[0]), kind = lampTool === 'move' ? P.lamps[lampAt].kind : lampTool, ahead = kind === 'head' || (kind === 'drl' && p[2] > 0) ? 1 : -1;
+  const n = hit.normal, faces = n[2] * ahead > 0.3 ? [(side || 1) * n[0], n[1], n[2]].map(v => Math.round(v * 10) / 10 + 0) : [0, 0, ahead];
+  const lamp = {at: [[side ? Math.abs(p[0]) : 0, p[1], p[2] + ahead * 0.005]], faces: side ? faces : [0, faces[1], faces[2]]};
+  const list = P.lamps.slice();
+  if (lampTool === 'move') { const {brake, ring, strip, across, ...rest} = list[lampAt]; list[lampAt] = {...rest, ...(ring ? {ring} : {}), ...lamp}; } else { list.push({kind, ...lamp}); lampAt = list.length - 1; }
+  lampTool = null; change({lamps: list});
+}
+
+// ------------------------------------------------------------------ 5 finish
+function finishStep() {
+  const all = STEPS.flatMap(([k]) => (P.todo[k] || []).map(t => [...t, k])), stop = all.filter(t => t[0]), r = P.result;
+  return [
+    el('h1', {}, 'Make the mods'),
+    all.length ? el('ul', {class: 'todo'}, all.map(([must, t, k]) => el('li', {class: must ? 'bad' : 'warn'}, t, ' ', button('Go there', () => go(k), 'quiet')))) : el('p', {class: 'good'}, 'Everything needed is filled in.'),
+    P.converted && !P.converted.fresh ? soft('The body is converted again first, because wheels or materials changed.') : null,
+    el('div', {class: 'row'}, button(P.zips.length ? 'Make them again' : 'Make the mods', () => run('build'), 'main', {disabled: !!stop.length || busy()})),
+    soft('It takes the dealer pictures, packs both mods and checks them with the game tools. Allow about ten minutes on a slower computer.'),
+    P.zips.length ? [el('h2', {}, 'Your mods'), el('div', {class: 'list'}, P.zips.map(z => el('div', {class: 'item'}, el('span', {class: 'name'}, z.name), el('span', {class: 'soft'}, mb(z.size))))),
+      el('div', {class: 'row'}, button('Open their folder', guard(() => call('show', {what: 'dist'})))), soft('Add a ZIP in the game under Settings, Mods, or with GT Mod Manager. Then look at the car in the game, by day and at night, before you share it.')] : null,
+    r ? [el('h2', {}, 'Check'), r.ok ? el('p', {class: 'good'}, 'Both game tools accept the mods.') : r.skipped.length ? el('p', {class: 'warn'}, 'Not every mod could be checked: ' + r.skipped.join('; ') + '. Set the missing tool or disc in Settings.') : el('p', {class: 'bad'}, 'The game tools found something. Read it below.'),
+      r.notes.length ? el('ul', {class: 'todo'}, r.notes.map(n => el('li', {class: 'warn'}, n))) : null, r.warnings.length && !r.ok ? el('ul', {class: 'todo'}, r.warnings.map(n => el('li', {class: 'warn'}, n))) : null,
+      el('details', {}, el('summary', {}, 'The tools\' full answer'), el('pre', {}, r.check.join('\n')))] : null,
+    P.sheet ? [el('h2', {}, 'Dealer pictures'), el('img', {class: 'sheet', src: file('sheet'), alt: 'All dealer pictures of the car for both games'})] : null].flat();
+}
+
+// ------------------------------------------------------------------ dialogs
+function dialog(title, kids) { fill($('dialog'), [el('div', {class: 'row', style: 'margin-top:0'}, el('h1', {class: 'wide'}, title), button('Close', () => $('dialog').close())), kids]); if (!$('dialog').open) $('dialog').showModal(); }
+async function browse({types, start: from, title, done, back}) {
+  const leave = () => back ? back() : $('dialog').close();
+  const load = guard(async path => {
+    const d = await call('browse', {path, types}), full = n => d.path.endsWith(d.sep) ? d.path + n : d.path + d.sep + n, take = p => { leave(); done(p); };
+    const where = el('input', {value: d.path, 'aria-label': 'Folder', onchange: e => load(e.target.value)});
+    dialog(title, [el('div', {class: 'row'}, button('Up', () => load(d.parent), '', {disabled: !d.parent}), button('Home', () => load(d.home)), d.drives.map(x => button(x, () => load(x))), el('div', {class: 'wide'}, where)),
+      el('div', {class: 'list', style: 'max-height:56vh'}, d.rows.length ? d.rows.map(r => el('button', {type: 'button', class: 'item', onclick: () => r.dir ? (types === 'dir' && r.project ? take(full(r.name)) : load(full(r.name))) : take(full(r.name))},
+        el('span', {class: 'name'}, r.name + (r.dir ? d.sep : '')), el('span', {class: 'soft'}, r.dir ? (r.project ? 'car project' : '') : mb(r.size)))) : el('div', {class: 'item'}, 'Nothing to choose here.')),
+      types === 'dir' ? el('div', {class: 'row'}, button('Use this folder', () => take(d.path), 'main')) : null].filter(Boolean));
+  });
+  load(from || '');
+}
+const settingsDialog = guard(async () => {
+  S = {...S, ...(await call('settings'))};
+  const rows = [['blender', 'Blender\'s program file', null], ['gt3tool', 'gt3tool, from GT3 Revisited\'s bin folder', null], ['gt4tool', 'gt4tool, from GT4 Revisited\'s bin folder', null],
+    ['iso3', 'Gran Turismo 3 disc image', ['.iso', '.chd', '.bin']], ['iso4', 'Gran Turismo 4 disc image', ['.iso', '.chd', '.bin']], ['projects', 'Folder for new cars', 'dir']];
+  const save = async (k, v) => { try { S = {...S, ...(await call('settings', {[k]: v}))}; settingsDialog(); if (!P) render(); } catch (e) { toast(e.message); } };
+  dialog('Settings', [...rows.map(([k, name, types]) => el('div', {style: 'margin:12px 0'}, el('label', {class: 'f'}, name, el('input', {value: S.settings[k], onchange: e => save(k, e.target.value.trim())})),
+    el('div', {class: 'row', style: 'margin:4px 0'}, button('Browse…', () => browse({types, start: S.settings[k], title: name, back: settingsDialog, done: v => save(k, v)})), S.problems[k] ? el('span', {class: k === 'blender' ? 'bad' : 'warn'}, S.problems[k]) : k === 'projects' ? null : el('span', {class: 'good'}, 'Found')))),
+    el('label', {class: 'f'}, 'Your name, for the credits of new cars', el('input', {value: S.settings.author, onchange: e => save('author', e.target.value.trim())})),
+    soft('These stay on this computer and are never written into a mod, apart from your name.')]);
+});
+$('b-settings').onclick = settingsDialog;
+$('b-home').onclick = guard(async () => { await saving; S = await call('close'); P = null; $('job').hidden = true; render(); });
+$('b-quit').onclick = guard(async () => { await saving; await call('quit'); document.body.replaceChildren(el('p', {style: 'margin:40px;font-size:18px'}, 'Car Mod Maker is closed. Your work is saved. You can close this window.')); });
+refresh().catch(e => { document.body.classList.add('home'); $('panel').replaceChildren(el('h1', {}, 'Car Mod Maker'), el('p', {class: 'bad'}, KEY ? e.message : 'Open the app from its own icon: this address is missing its key.')); });

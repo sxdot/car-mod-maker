@@ -1,0 +1,265 @@
+"""The app's own web server. It listens on this computer only, and answers only pages that know this run's key."""
+import hmac
+import json
+import os
+import re
+import secrets
+import subprocess
+import sys
+import threading
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, urlparse
+
+from . import __version__, donors, jobs, settings
+from . import project as pj
+
+WEB = jobs.ROOT / 'carmaker' / 'web'
+TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png',
+         '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml'}
+
+
+class App:
+    def __init__(self):
+        self.key = secrets.token_urlsafe(24)
+        self.project, self.job = None, None
+        self.lock = threading.RLock()
+
+    def busy(self):
+        return self.job is not None and self.job.state == 'running'
+
+    def opened(self, p):
+        if not p.app['made_here'] and p.app['converted_with'] is None and (p.dir / 'work/conversion.json').is_file():
+            p.app['converted_with'] = p.shape_key()
+        self.project, self.job = p, None
+        s = settings.load()
+        settings.save({'recent': [str(p.dir)] + [r for r in s['recent'] if r != str(p.dir)][:9]})
+
+    # ------------------------------------------------------------------ calls: name -> what it does
+    def state(self, _):
+        s = settings.load()
+        recent = [dict(path=r, name=Path(r).name) for r in s['recent'] if (Path(r) / 'car.toml').is_file()]
+        return dict(version=__version__, settings=s, problems=settings.problems(s), recent=recent, countries=list(pj.COUNTRIES),
+                    project=self.project.view() if self.project else None, job=self.job.view(len(self.job.lines)) if self.job else None)
+
+    def settings(self, q):
+        s = settings.save(q)
+        return dict(settings=s, problems=settings.problems(s))
+
+    def browse(self, q):
+        at = Path(q.get('path') or Path.home()).expanduser()
+        if at.is_file():
+            at = at.parent
+        if not at.is_dir():
+            at = Path.home()
+        at = at.resolve()
+        want = q.get('types')
+        rows = []
+        try:
+            for f in at.iterdir():
+                try:
+                    if f.name.startswith('.') or f.name.startswith('$'):
+                        continue
+                    if f.is_dir():
+                        rows.append(dict(name=f.name, dir=True, project=(f / 'car.toml').is_file()))
+                    elif want != 'dir' and (not want or f.suffix.lower() in want):
+                        rows.append(dict(name=f.name, dir=False, size=f.stat().st_size))
+                except OSError:
+                    continue
+        except OSError as e:
+            raise pj.ProjectError(f'{at} cannot be opened: {e.strerror}') from e
+        rows.sort(key=lambda r: (not r['dir'], r['name'].lower()))
+        drives = [f'{c}:\\' for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' if Path(f'{c}:\\').exists()] if os.name == 'nt' else []
+        return dict(path=str(at), parent=str(at.parent) if at.parent != at else None, rows=rows, sep=os.sep, drives=drives, home=str(Path.home()))
+
+    def new(self, q):
+        self._idle()
+        s = settings.load()
+        title = str(q.get('title', ''))
+        folder = Path(s['projects']).expanduser() / (re.sub(r'[^A-Za-z0-9.]+', '-', pj.ascii_name(title)).strip('-.') or 'Car')
+        self.opened(pj.Project.create(folder, q.get('source', ''), title, s['author']))
+        self.job = jobs.Job('read', self.project).start()
+        return self.state(None)
+
+    def open(self, q):
+        self._idle()
+        self.opened(pj.Project(q.get('path', '')))
+        return self.state(None)
+
+    def close(self, _):
+        self._idle()
+        self.project, self.job = None, None
+        return self.state(None)
+
+    def change(self, q):
+        self._idle()
+        self._open().change(q)
+        return self.project.view()
+
+    def start(self, q):
+        self._idle()
+        if q.get('kind') not in ('read', 'convert', 'lamps', 'build'):
+            raise pj.ProjectError('Unknown step.')
+        if 'blender' in settings.problems(settings.load()):
+            raise pj.ProjectError(settings.problems(settings.load())['blender'] + ' (Settings)')
+        self.job = jobs.Job(q['kind'], self._open()).start()
+        return self.job.view()
+
+    def progress(self, q):
+        return self.job.view(int(q.get('since', 0))) if self.job else dict(state='none', lines=[], next=0)
+
+    def stop(self, _):
+        if self.job:
+            self.job.stop()
+        return {}
+
+    def donors(self, q):
+        p = self._open()
+        e, b, d = p.doc.get('engine', {}), p.doc['body'], p.doc.get('drivetrain', {})
+        want = dict(drive=d.get('drive'), hp=e.get('power_ps'), kg=b.get('weight_kg'), year=p.doc['car'].get('year'),
+                    maker=p.doc['maker'].get('name'), wheelbase=(p.doc['source'].get('wheelbase_m') or 0) * 1000,
+                    turbo=e['shape'] != 'na' if e.get('shape') else None)
+        try:
+            return dict(cars=donors.ranked('gt3r' if q.get('game') == 'gt3r' else 'gt4r', settings.load(), want))
+        except donors.DonorError as x:
+            raise pj.ProjectError(str(x)) from x
+
+    def show(self, q):
+        """Open the finished ZIPs' folder, or the project's, in the file manager."""
+        d = self._open().dir / ('dist' if q.get('what') == 'dist' else '.')
+        if os.name == 'nt':
+            os.startfile(d)
+        else:
+            subprocess.Popen(['open' if sys.platform == 'darwin' else 'xdg-open', str(d)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=settings.own_libraries_only(dict(os.environ)))
+        return {}
+
+    def quit(self, _):
+        if self.job:
+            self.job.stop()
+        threading.Timer(0.3, self.server.shutdown).start()
+        return {}
+
+    def _open(self):
+        if not self.project:
+            raise pj.ProjectError('No car is open.')
+        return self.project
+
+    def _idle(self):
+        if self.busy():
+            raise pj.ProjectError('Wait for the running step to finish, or stop it first.')
+
+
+CALLS = ('state', 'settings', 'browse', 'new', 'open', 'close', 'change', 'start', 'progress', 'stop', 'donors', 'show', 'quit')
+FILES = {'view': 'work/view.glb', 'body': None, 'rim': None, 'sheet': 'work/pictures/sheet.png'}
+
+
+def handler(app):
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = 'HTTP/1.1'
+
+        def log_message(self, *a):
+            pass
+
+        def _send(self, code, body, kind='application/json'):
+            if not isinstance(body, bytes):
+                body = json.dumps(body).encode()
+            self.send_response(code)
+            self.send_header('Content-Type', kind)
+            self.send_header('Content-Length', str(len(body)))
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('X-Content-Type-Options', 'nosniff')
+            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; frame-ancestors 'none'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _ours(self):
+            # another site's page can reach this port, even under a name of its own: only our own address counts
+            return self.headers.get('Host') in (f'127.0.0.1:{self.server.server_port}', f'localhost:{self.server.server_port}')
+
+        def _key(self, given):
+            return hmac.compare_digest((given or '').encode(), app.key.encode())
+
+        def do_GET(self):
+            u = urlparse(self.path)
+            if not self._ours():
+                return self._send(403, {'error': 'not allowed'})
+            if u.path.startswith('/file/'):
+                if not self._key(parse_qs(u.query).get('key', [''])[0]):
+                    return self._send(403, {'error': 'not allowed'})
+                return self._file(u.path[6:])
+            name = 'index.html' if u.path == '/' else u.path[1:]
+            if name not in {f.name for f in WEB.iterdir()}:
+                return self._send(404, {'error': 'not found'})
+            self._send(200, (WEB / name).read_bytes(), TYPES.get(Path(name).suffix, 'application/octet-stream'))
+
+        def _file(self, what):
+            p = app.project
+            if not p or what not in FILES:
+                return self._send(404, {'error': 'not found'})
+            f = p.dir / FILES[what] if FILES[what] else None
+            if f is None:
+                name = ((p.converted() or {}).get('files') or {}).get('day' if what == 'body' else 'rim')
+                f = p.dir / 'work' / Path(name).name if name else None
+            if not f or not f.is_file():
+                return self._send(404, {'error': 'not made yet'})
+            self._send(200, f.read_bytes(), TYPES[f.suffix])
+
+        def do_POST(self):
+            name = urlparse(self.path).path.removeprefix('/api/')
+            size = int(self.headers.get('Content-Length') or 0)
+            if size > 8_000_000:
+                self.close_connection = True
+                return self._send(413, {'error': 'too large'})
+            body = self.rfile.read(size)
+            if not self._ours() or not self._key(self.headers.get('X-Key')) or name not in CALLS:
+                return self._send(403, {'error': 'not allowed'})
+            try:
+                q = json.loads(body or b'{}')
+                if name in ('progress', 'stop', 'browse'):      # these must answer while another call works
+                    return self._send(200, getattr(app, name)(q))
+                with app.lock:
+                    self._send(200, getattr(app, name)(q))
+            except pj.ProjectError as e:
+                self._send(400, {'error': str(e)})
+            except OSError as e:
+                self._send(400, {'error': f'{e.strerror or e}: {e.filename or ""}'})
+            except (KeyError, TypeError, ValueError, AttributeError) as e:
+                self._send(400, {'error': f'That could not be used ({type(e).__name__}: {e}).'})
+    return Handler
+
+
+def open_window(url):
+    """A window without browser bars where Edge or Chrome is there, else a tab in the usual browser."""
+    import shutil
+    names = ['chromium', 'google-chrome', 'google-chrome-stable', 'microsoft-edge', 'brave']
+    found = next((shutil.which(n) for n in names if shutil.which(n)), None)
+    if os.name == 'nt':
+        for root in (os.environ.get('ProgramFiles(x86)', ''), os.environ.get('ProgramFiles', '')):
+            for exe in (r'Microsoft\Edge\Application\msedge.exe', r'Google\Chrome\Application\chrome.exe'):
+                if root and not found and Path(root, exe).is_file():
+                    found = str(Path(root, exe))
+    if found:
+        try:
+            subprocess.Popen([found, f'--app={url}', '--window-size=1400,900'], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=settings.own_libraries_only(dict(os.environ)))
+            return
+        except OSError:
+            pass
+    webbrowser.open(url)
+
+
+def serve(port=0, window=True):
+    app = App()
+    app.server = ThreadingHTTPServer(('127.0.0.1', port), handler(app))
+    app.server.daemon_threads = True
+    url = f'http://127.0.0.1:{app.server.server_port}/#{app.key}'
+    print('Car Mod Maker is running at', url, '\nClose it from its own Quit button, or with Ctrl+C here.', flush=True)
+    if window:
+        open_window(url)
+    try:
+        app.server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        if app.job:
+            app.job.stop()
