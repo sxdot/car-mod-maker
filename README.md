@@ -6,6 +6,9 @@ car's figures, and get one ZIP for each game.
 
 > Early version (0.1). Always look at the finished car in the game before you share it.
 
+**New here?** The [beginner's guide](https://github.com/sxdot/car-mod-maker/blob/main/docs/beginners-guide.md) makes one car from
+start to finish, with a picture of every step.
+
 ## What you need
 
 - **Blender 4.2 or newer** ([blender.org](https://www.blender.org)). It runs in the background: you never have to open it.
