@@ -39,6 +39,8 @@ It opens in a window of its own (Edge or Chrome) or in your browser. Open **Sett
 
 1. **Wheels.** Check that the arrow points ahead of the nose. Mark the tyres, rims and brakes, and remove shadows and stands.
    If a wheel is one piece, click it and press **Split tyre from rim**. A slider moves the cut, and you can undo it.
+   A model without wheels works too: press **This model has no wheels**, and check the stand-in wheels in the arches.
+   On any car, **Add a wheel model…** puts on wheels from another 3D model, now or later.
 2. **Materials.** Say what is paint, glass, chrome, lamp or plain. The app guesses from the names in the model.
 3. **Details.** The real car's wheelbase (needed), weight, engine, gears, tyres and colours, and a donor car from each disc.
    Sizes you leave empty come from the model, everything else from the donor. The best matches are at the top of the list.
@@ -99,6 +101,9 @@ as `car.toml.before-app`, because comments are lost.
 | `carmaker/donors.py` | the cars on the discs, best match first |
 | `carmaker/jobs.py` | the long steps, through carkit and Blender |
 | `carmaker/blender/split_wheels.py` | cuts one-piece wheels into tyre and rim |
+| `carmaker/arches.py` | finds the wheel arches of a model without wheels |
+| `carmaker/blender/own_wheels.py` | stand-in tyres, and rims from another model |
+| `carmaker/lampfit.py` | brings found lamps out to their glass |
 | `carmaker/sounds.py`, `soundpack.py` | the engine sounds; `soundpack.py` is a copy from the R-Spec Sound Maker |
 | `carmaker/curves.py` | the torque curve calculator |
 | `carmaker/site.py` | uploading to gtmods.site |

@@ -99,7 +99,7 @@ class App:
 
     def start(self, q):
         self._idle()
-        if q.get('kind') not in ('read', 'split', 'convert', 'lamps', 'sounds', 'build', 'shots', 'upload'):
+        if q.get('kind') not in ('read', 'split', 'wheel', 'convert', 'lamps', 'sounds', 'build', 'shots', 'upload'):
             raise pj.ProjectError('Unknown step.')
         if q['kind'] not in ('shots', 'upload', 'sounds') and 'blender' in settings.problems(settings.load()):
             raise pj.ProjectError(settings.problems(settings.load())['blender'] + ' (Settings)')
@@ -172,7 +172,7 @@ class App:
 
 
 CALLS = ('state', 'settings', 'browse', 'new', 'open', 'close', 'change', 'start', 'progress', 'stop', 'donors', 'account', 'sounds', 'curve', 'show', 'quit')
-FILES = {'view': 'work/view.glb', 'body': None, 'rim': None, 'sheet': 'work/pictures/sheet.png'}
+FILES = {'view': 'work/view.glb', 'body': None, 'rim': None, 'wheel': 'work/wheel.glb', 'sheet': 'work/pictures/sheet.png'}
 
 
 def handler(app):

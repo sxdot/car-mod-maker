@@ -59,6 +59,16 @@ This car is right already. If a part of yours is not, click it on the car and pr
 
 If tyre and rim are one single piece, click the wheel and press **Split tyre from rim**.
 
+**Your model has no wheels?** Press **This model has no wheels**. The app puts plain stand-in wheels into the wheel arches. Press
+**Look from the side** and check that each one sits in the middle of its arch. If not, move the sliders. Take care with the front
+and rear sliders, because the distance between the axles sets the size of the whole car. The Mercedes does not need this.
+
+**You want other wheels?** Press **Add a wheel model…** and choose a 3D model of one wheel. It works on any car, and you can also
+come back and do it later. If the model still has its tyre on, choose **Tyre and rim are one piece: cut it off**. If you see the back of the
+wheel, press **Turn its face round**. Without a wheel model, a car without rims wears those of its donor car.
+
+![A car without wheels, with stand-in tyres and a wheel model of its own](guide/own-wheels.jpg)
+
 ## 4. Materials
 
 Every colour here stands for a material. The app guesses from the names in the model. Most guesses are right, but look at the
@@ -115,6 +125,7 @@ For the Mercedes:
 | Highest rpm, breathing, top speed | 7700, No turbo, 250 km/h |
 | Driven wheels, final drive | Rear, engine in front (FR), 3.27 |
 | Gear ratios | 3.86 2.18 1.38 1.00 0.80 |
+| Reverse gear ratio | leave it empty if you cannot find it |
 | Tyres, front and rear | 225/45R17 |
 
 **Donor cars.** Each mod borrows the engine sound, suspension and everything you left empty from a car on the disc. Press
@@ -194,7 +205,8 @@ copies of it.
 |---|---|
 | The car is tiny, huge or too long | Details: check the wheelbase, in millimetres. |
 | The car drives backwards | Wheels: **Turn round**, then convert again. |
-| The game shows the donor's wheels | Wheels: no rim is marked. Click a rim and press **Rim**. |
+| The game shows the donor's wheels | Wheels: no rim is marked. Click a rim and press **Rim**, or press **Add a wheel model…**. |
+| The model has no wheels | Wheels: press **This model has no wheels**. |
 | The wheels are doubled, or a tyre does not turn | Wheels: a wheel part is still marked as body. |
 | The whole car, trim included, changes colour | Materials: something is Paint that should be Plain. |
 | The car never changes colour | Materials: set the body's material to **Paint**. If its colour is in its picture, tick **Leave out its picture**. |

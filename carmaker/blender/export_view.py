@@ -15,6 +15,12 @@ for o in list(sc.objects):
         o.hide_set(False)
 
 
+for o in [o for o in bpy.data.objects if o.get('carmaker_added')]:     # stand-in wheels of the last conversion (own_wheels.py)
+    bpy.data.objects.remove(o, do_unlink=True)
+for c in bpy.data.collections:     # carkit's shading step needs every part free to be rendered
+    c.hide_render = False
+
+
 def meshes():
     return [o for o in sc.objects if o.type == 'MESH' and o.data.polygons]
 
@@ -52,6 +58,22 @@ for o in meshes():
                                                               if p.material_index < len(o.material_slots) and o.material_slots[p.material_index].material}),
                      uv_sets=len(o.data.uv_layers), parent=o.parent.name if o.parent else None))
 info['objects'] = rows
+
+
+def pictured(m):
+    """Whether a material's colour comes from a picture, as carkit looks it up."""
+    bs = next((n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED'), None) if m.use_nodes and m.node_tree else None
+    link = bs.inputs['Base Color'].links if bs else None
+    node = link[0].from_node if link else None
+    while node is not None and node.type != 'TEX_IMAGE':
+        ins = [i for i in node.inputs if i.links]
+        node = ins[0].links[0].from_node if ins else None
+    return node is not None
+
+
+for m in bpy.data.materials:
+    if m.name in info['materials']:
+        info['materials'][m.name]['pictured'] = pictured(m)
 f.write_text(json.dumps(info, indent=1), encoding='utf-8')
 
 # place every part by its points alone, as carkit does, so no parent or scale can be lost on the way to the view

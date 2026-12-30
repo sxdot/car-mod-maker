@@ -139,9 +139,10 @@ function materialPick(name, part) { const o = P.app.only_part[part]; return o ||
 function restyle() {
   if (!P || !P.imported) return;
   const roles = Object.fromEntries(P.parts.map(p => [p.name, p.role]));
-  if (step === 'parts' || step === 'details') Viewer.paint(u => ({color: ownLook || step === 'details' ? null : colourOf(PARTS, roles[u.part] || 'body'), on: step === 'parts' && chosen.has(u.part), show: !hidden.has(u.part) && !(step === 'details' && roles[u.part] === 'delete'), see: roles[u.part] === 'delete' ? 0.35 : 0}));
+  const replaced = n => P.app.axles ? ['tyre', 'rim', 'wheel'].includes(roles[n]) : !!P.app.wheel && ['rim', 'wheel'].includes(roles[n]);     // these make way for other wheels
+  if (step === 'parts' || step === 'details') Viewer.paint(u => ({color: ownLook || step === 'details' ? null : colourOf(PARTS, roles[u.part] || 'body'), on: step === 'parts' && chosen.has(u.part), show: !hidden.has(u.part) && !(step === 'details' && (roles[u.part] === 'delete' || replaced(u.part))), see: roles[u.part] === 'delete' ? 0.35 : replaced(u.part) ? 0.12 : 0}));
   else if (step === 'materials') Viewer.paint(u => { const r = materialPick(u.material, u.part).role;
-    return {color: ownLook ? null : colourOf(ROLES, r), see: r === 'glass' ? 0.4 : 0, on: onlyPart ? chosen.has(u.part) : u.material === chosenMaterial, show: roles[u.part] !== 'delete' && !hidden.has(u.part)}; });
+    return {color: ownLook ? null : colourOf(ROLES, r), see: r === 'glass' ? 0.4 : 0, on: onlyPart ? chosen.has(u.part) : u.material === chosenMaterial, show: roles[u.part] !== 'delete' && !replaced(u.part) && !hidden.has(u.part)}; });
   else Viewer.paint(() => ({color: null}));
   const marks = [];
   if (step === 'parts' && P.doc.source.front) {
@@ -151,7 +152,7 @@ function restyle() {
   }
   if (step === 'lamps' || step === 'extras' || step === 'finish') {
     const c = P.converted;
-    if (c) for (const k of ['fl', 'fr', 'rl', 'rr']) marks.push(Viewer.tyre(c.hubs_gltf[k], c.tyre_radius_m[k], c.tyre_width_m[k]));
+    if (c) for (const w of wheelPlaces(roles)) marks.push(Viewer.tyre(w.at, w.r, w.w, w.out, !!P.app.wheel));
     if (step === 'lamps') P.lamps.forEach((l, i) => {
       if (!l.at) return;
       const f = l.faces || [0, 0, 1], sc = Array.isArray(l.scale) ? l.scale[0] : l.scale || 0.6;
@@ -163,7 +164,24 @@ function restyle() {
     });
   }
   if (step === 'lamps') (P.exhausts || []).forEach((x, i) => marks.push(Viewer.ball(x.at, 0.03, 0x35c8ff, i !== pipeAt && pipeAt >= 0), Viewer.arrow(x.at, x.dir, 0.3, i === pipeAt ? 0xff7a00 : 0x35c8ff)));
+  const own = P.app.wheel, where = wheelPlaces(roles);
+  if (P.app.axles && (step === 'parts' || step === 'materials' || step === 'details')) for (const w of where) marks.push(Viewer.tyre(w.at, w.r, w.w, w.out, !!own));
   Viewer.marks(marks);
+  Viewer.rims(own ? file('wheel').replace(/&t=.*/, '&t=' + own.made) : '', where.map(w => ({r: w.r * 0.68, out: w.out, at: w.at.map((v, i) => v + w.out[i] * w.w * 0.5)})),
+    n => (own && own.materials.find(m => m.name === n) || {}).color);
+}
+/* The four wheels as the 3D view has them: {at, r (radius), w (width), out (the way the wheel's face looks)}. */
+function wheelPlaces(roles) {
+  const c = P.converted, a = P.app.axles;
+  if (step === 'lamps' || step === 'extras' || step === 'finish') return c ? ['fl', 'fr', 'rl', 'rr'].map(k => ({at: c.hubs_gltf[k], r: c.tyre_radius_m[k], w: c.tyre_width_m[k], out: [k[1] === 'l' ? 1 : -1, 0, 0]})) : [];
+  const d = {'-y': [0, 0, 1], '+y': [0, 0, -1], y: [0, 0, -1], '+x': [1, 0, 0], x: [1, 0, 0], '-x': [-1, 0, 0]}[P.doc.source.front];
+  if (!d) return [];
+  const left = [d[2], 0, -d[0]], put = (x, y, z) => [left[0] * x + d[0] * z, y, left[2] * x + d[2] * z];
+  if (a) return [[1, a.front], [-1, a.front], [1, a.rear], [-1, a.rear]].map(([s, z]) => ({at: put(a.mid + s * a.side, a.height, z), r: a.radius, w: a.width, out: left.map(v => v * s)}));
+  const list = Viewer.parts().filter(m => roles[m.userData.part] === 'tyre');
+  if (!list.length || !P.app.wheel) return [];
+  const b = Viewer.bounds(list).applyMatrix4(Viewer.rootMatrix()), r = (b.max.y - b.min.y) / 2, z = [b.min, b.max].map(v => v.x * d[0] + v.z * d[2]).sort((p, q) => p - q), x = [b.min, b.max].map(v => v.x * left[0] + v.z * left[2]).sort((p, q) => p - q);
+  return [[1, 1], [-1, 1], [1, 0], [-1, 0]].map(([s, f]) => ({at: put(s > 0 ? x[1] - r * 0.35 : x[0] + r * 0.35, b.min.y + r, f ? z[1] - r : z[0] + r), r, w: r * 0.7, out: left.map(v => v * s)}));
 }
 function tools() {
   const views = step === 'lamps' || step === 'extras' || step === 'finish' || !P.doc.source.front ? 0 : {'-y': 0, '+y': Math.PI, y: Math.PI, '+x': Math.PI / 2, x: Math.PI / 2, '-x': -Math.PI / 2}[P.doc.source.front];
@@ -194,23 +212,61 @@ const next = k => el('div', {class: 'row', style: 'margin-top:20px'}, button('Ne
 function partsStep() {
   const turn = by => () => { const ring = ['-y', '+x', '+y', '-x']; change({set: {'source.front': ring[(ring.indexOf(P.doc.source.front) + by + 4) % 4]}}); };
   const set = r => () => { if (!chosen.size) return toast('Click a part of the car first.'); change({parts: Object.fromEntries([...chosen].map(n => [n, r]))}); };
-  const wheels = P.parts.filter(p => p.role !== 'body');
+  const wheels = P.parts.filter(p => p.role !== 'body'), none = !P.parts.some(p => p.role === 'tyre');
   return [
     el('h1', {}, 'Which way, and which wheels'),
     el('p', {}, 'The games add their own tyres and spin the rims, so the wheels must come off the body.'),
     P.app.front_sure === false ? el('p', {class: 'warn'}, 'The model does not say which end is the front. Please check the arrow.') : null,
     el('div', {class: 'row'}, el('span', {class: 'wide'}, 'The orange arrow must point ahead of the nose.'), button('Turn round', turn(2)), button('Quarter turn', turn(1))),
     el('label', {class: 'f'}, 'If the car lies on its side or roof, change its up direction', pick([['z', 'Standing on its wheels'], ['y', 'Turn 1'], ['-y', 'Turn 2'], ['-z', 'Upside down'], ['x', 'Turn 3'], ['-x', 'Turn 4']], (P.doc.source.up || 'z').replace('+', ''), v => change({set: {'source.up': v}}))),
+    P.app.axles || none ? placePart() : null,
     el('h2', {}, 'Chosen parts are'),
     el('div', {class: 'row'}, PARTS.map(([k, name, c]) => el('button', {type: 'button', onclick: set(k)}, el('i', {class: 'dot', style: `background:${c};display:inline-block;margin-right:6px`}), name))),
     el('div', {class: 'row'}, button('Also choose the same part on the other wheels', alike, '', {disabled: !chosen.size})),
     splitPart(),
     soft('Rim is the part that turns, spokes included. The front left one is used for all four. Use Remove for shadows, ground plates and stands.'),
     todo('parts'),
+    ownWheel(),
+    !P.app.axles && !none ? el('details', {}, el('summary', {}, 'The wheels of this model are no good?'), soft('Plain stand-in wheels can take their place. The marked wheel parts then come off.'), button('Use stand-in wheels', () => change({axles: 'guess'}))) : null,
     el('h2', {}, `Wheel parts and removed parts (${wheels.length})`),
     partList(wheels, 'None yet.'),
     el('details', {open: P.parts.length < 30}, el('summary', {}, `Body parts (${P.parts.length - wheels.length})`), partList(P.parts.filter(p => p.role === 'body'), 'None.')),
     next('materials')];
+}
+/* A model without wheels: plain stand-ins show the app where the axles are. */
+function placePart() {
+  const a = P.app.axles;
+  if (!a) return el('div', {class: 'box'}, el('h2', {}, 'No wheels on this model?'), el('p', {}, 'Then the app puts plain stand-in wheels into the wheel arches. In the game the car gets real tyres, with the donor car\'s rims or a wheel model of your own.'),
+    el('div', {class: 'row'}, button('This model has no wheels', () => change({axles: 'guess'}), 'main', {disabled: !P.doc.source.front})));
+  const L = Math.abs(a.front - a.rear) || 1, mm = P.doc.source.wheelbase_m ? P.doc.source.wheelbase_m * 1000 / L : 0, base = {...a};
+  const slide = (label, key, lo, hi) => {
+    const say = el('span', {class: 'soft'}, ''), tell = () => say.textContent = key === 'radius' && mm ? `: ${Math.round(2 * P.app.axles.radius * mm)} mm across` : '';
+    const input = el('input', {type: 'range', min: 0, max: 1000, step: 1, value: Math.round((a[key] - lo) / (hi - lo) * 1000),
+      oninput: () => { const x = P.app.axles; x[key] = lo + input.value / 1000 * (hi - lo); if (key === 'radius') x.width = 0.7 * x.radius; tell(); restyle(); }, onchange: () => change({axles: {...P.app.axles}}, false)});
+    tell();
+    return el('label', {class: 'f full'}, el('span', {}, label, say), input);
+  };
+  return el('div', {class: 'box'}, el('h2', {}, 'Where the wheels go'),
+    el('p', {}, 'Look from the side and move them into the wheel arches. The distance between the axles sets the car\'s size, so take care with it.'),
+    el('div', {class: 'row'}, button('Look from the side', () => $('stage-tools').children[1].click()), button('Guess again', () => change({axles: 'guess'})), button(P.parts.some(p => p.role === 'tyre') ? 'Use the model\'s own wheels' : 'Take them away', () => change({axles: null}), 'quiet')),
+    el('div', {class: 'fields'}, slide('Front wheels: back or ahead', 'front', base.front - 0.2 * L, base.front + 0.2 * L), slide('Rear wheels: back or ahead', 'rear', base.rear - 0.2 * L, base.rear + 0.2 * L),
+      slide('Lower or higher', 'height', base.height - 0.12 * L, base.height + 0.12 * L), slide('Smaller or larger', 'radius', 0.07 * L, 0.19 * L), slide('Further in or out', 'side', base.side - 0.12 * L, base.side + 0.12 * L)));
+}
+/* A wheel model of the person's own, for any car and at any time. */
+function ownWheel() {
+  const w = P.app.wheel, off = {disabled: busy()};
+  const choose = () => browse({types: ['.glb', '.gltf', '.fbx', '.obj', '.dae', '.kn5', '.blend', '.zip'], start: '', title: 'Choose a wheel model', done: p => run('wheel', {file: p})});
+  if (!w) return [el('h2', {}, 'Your own wheels'), soft('Optional. Any 3D model of one wheel, with or without its tyre. You can add it now, or come back for it later.'), el('div', {class: 'row'}, button('Add a wheel model…', choose, '', off))];
+  const cut = typeof w.tyre === 'number', about = {name: 'Its tyre was found and taken off.', piece: 'Its tyre was found and taken off.', cut: 'The tyre is cut off where you said.', none: w.tyre === 'none' ? 'Nothing is taken off.' : 'No tyre was found on it, so all of it is used as the rim. If it does have one, say so below.'}[w.tyre_found];
+  return [el('h2', {}, 'Your own wheels'), el('p', {}, w.file.split('/').pop(), el('span', {class: 'soft'}, `  ${w.tris.toLocaleString()} triangles. ${about}`)),
+    w.tris > 40000 ? el('p', {class: 'warn'}, 'That is a lot of detail for a wheel that is drawn four times. The games may run slower with many of these cars.') : null,
+    el('div', {class: 'row'}, button('Turn its face round', () => run('wheel', {flip: !w.flip}), '', off), button('Choose another…', choose, '', off), button('Remove it', () => change({wheel: null}), 'quiet', off)),
+    el('div', {class: 'fields'},
+      el('label', {class: 'f full'}, 'The tyre on this model', pick([['', 'Find it by itself'], ['none', 'It has none: keep everything'], ['cut', 'Tyre and rim are one piece: cut it off']], cut ? 'cut' : w.tyre || '', v => run('wheel', {tyre: v === 'cut' ? 'best' : v || null}), off)),
+      cut ? el('label', {class: 'f full'}, `The tyre begins at ${Math.round(w.tyre * 100)} % of the wheel`, el('input', {type: 'range', min: 40, max: 95, step: 1, value: Math.round(w.tyre * 100), ...off, onchange: e => run('wheel', {tyre: +e.target.value / 100})})) : null,
+      w.materials.map(m => el('div', {class: 'full row'}, el('span', {class: 'name wide', title: m.was}, m.was), pick([['chrome', 'Metal'], ['plain', 'Plain']], m.role, v => change({wheel: {materials: {[m.name]: {role: v}}}}), {'aria-label': 'What ' + m.was + ' is', style: 'width:auto'}),
+        el('input', {type: 'color', 'aria-label': 'Colour of ' + m.was, value: m.color || '#808080', onchange: e => change({wheel: {materials: {[m.name]: {color: e.target.value}}}})}), m.color ? button('As in the model', () => change({wheel: {materials: {[m.name]: {color: null}}}}), 'quiet') : null)),
+      el('label', {class: 'f full'}, 'Wheel model made by, and its licence', el('input', {value: w.credit || '', placeholder: 'Goes into the mod\'s credits', onchange: e => change({wheel: {credit: e.target.value}}, false)})))];
 }
 /* A wheel that is one piece: cut it into tyre and rim, and let the cut be moved or taken back. */
 function splitPart() {
@@ -281,7 +337,7 @@ function field(label, path, o = {}) {
   const v = at(P.doc, path), num = o.num, shown_ = v === undefined ? '' : num ? +(v * (o.times || 1)).toFixed(4) : v;
   const send = value => change({set: {[path]: value === '' ? null : num ? value / (o.times || 1) : value}}, false);
   const input = o.options ? pick([...(o.none === false ? [] : [['', o.none || 'Not filled in']]), ...o.options], shown_, send)
-    : el('input', {value: shown_, type: num ? 'number' : 'text', step: 'any', min: num ? 0 : null, placeholder: o.hint || '', onchange: e => { if (num && e.target.value !== '' && !(+e.target.value >= 0)) return toast('That is not a number.'); send(num && e.target.value !== '' ? +e.target.value : e.target.value.trim()); }});
+    : el('input', {value: shown_, type: num ? 'number' : 'text', step: 'any', min: num && !o.abs ? 0 : null, placeholder: o.hint || '', onchange: e => { if (o.abs && +e.target.value < 0) e.target.value = -e.target.value; if (num && e.target.value !== '' && !(+e.target.value >= 0)) return toast('That is not a number.'); send(num && e.target.value !== '' ? +e.target.value : e.target.value.trim()); }});
   return el('label', {class: 'f' + (o.full ? ' full' : '')}, label, input);
 }
 function detailsStep() {
@@ -309,7 +365,7 @@ function detailsStep() {
     el('div', {class: 'row'}, button('Torque curve calculator…', () => curveDialog()), P.doc.engine && P.doc.engine.curve ? el('span', {class: 'good'}, 'Your own curve is used.') : null),
     el('h2', {}, 'Gears and tyres'),
     el('div', {class: 'fields'}, field('Driven wheels', 'drivetrain.drive', {options: [['FF', 'Front (FF)'], ['FR', 'Rear, engine in front (FR)'], ['MR', 'Rear, engine in the middle (MR)'], ['RR', 'Rear, engine behind (RR)'], ['AWD', 'All four (AWD)']]}), field('Final drive', 'drivetrain.final_drive', {num: true}),
-      field('Gear ratios, first to last', 'drivetrain.gears', {hint: '3.46 2.12 1.44 1.13 0.91', full: true}), field('Front tyres', 'tires.front', {hint: '185/55R15'}), field('Rear tyres', 'tires.rear', {hint: '185/55R15'})),
+      field('Gear ratios, first to last', 'drivetrain.gears', {hint: '3.46 2.12 1.44 1.13 0.91', full: true}), field('Reverse gear ratio', 'drivetrain.reverse', {num: true, abs: true, hint: '3.17', full: true}), field('Front tyres', 'tires.front', {hint: '185/55R15'}), field('Rear tyres', 'tires.rear', {hint: '185/55R15'})),
     el('h2', {}, 'Donor cars'), soft('The donor lends its engine sound, suspension and everything left empty. The best matches for the figures above come first.'),
     el('div', {class: 'fields'}, donor('gt3r', 'GT3'), donor('gt4r', 'GT4')),
     el('h2', {}, 'Paint colours'),

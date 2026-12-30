@@ -38,6 +38,12 @@ KINDS = {'production': ('production', 'normal'), 'race': ('race', 'racing'), 'ra
 ENGINE = ('power_ps', 'power_rpm', 'torque_nm', 'torque_rpm', 'redline_rpm')
 
 
+STAND_INS = [f'carmaker tyre {k}' for k in ('fl', 'fr', 'rl', 'rr')]      # as own_wheels.py names them
+OWN_RIM = 'carmaker rim'
+PLACES = ('front', 'rear', 'side', 'mid', 'height', 'radius', 'width')
+KN5 = Path(__file__).resolve().parent.parent / 'carkit' / 'blender'
+
+
 class ProjectError(Exception):
     """A problem to show to the user as it is."""
 
@@ -134,6 +140,18 @@ def bring_in(src, refs):
     return dst
 
 
+def _made_by(file):
+    """The author and licence that Sketchfab writes into a glTF file."""
+    try:
+        d = file.read_bytes()
+        j = json.loads(d[20:20 + int.from_bytes(d[12:16], 'little')] if d[:4] == b'glTF' else d)
+        x = j['asset']['extras']
+        name, licence = (re.sub(r'\s*\(http.*', '', str(x.get(k) or '')) for k in ('author', 'license'))
+        return one_line(name + (f' ({licence})' if name and licence else ''))[:200]
+    except (OSError, ValueError, LookupError, TypeError, AttributeError):
+        return ''
+
+
 # ---------------------------------------------------------------------------------------------- the project
 class Project:
     def __init__(self, folder):
@@ -147,7 +165,8 @@ class Project:
             raise ProjectError(f'car.toml has a mistake in it: {e}') from e
         self.app = {'made_here': False, 'parts': {}, 'parts_changed': False, 'materials': {}, 'only_part': {}, 'lamps': None,
                     'base_materials': self.doc.get('materials', []), 'credits': None, 'kind': None, 'dealer': 'auto', 'curve_here': False,
-                    'converted_with': None, 'splits': {}, 'sounds': {}}
+                    'converted_with': None, 'splits': {}, 'sounds': {},
+                    'axles': None, 'wheel': None, 'wheels_put': False}      # stand-in tyres for a model without wheels; a wheel model of their own
         fresh = copy.deepcopy(self.app)
         f = self.dir / 'carmaker.json'
         if f.is_file():
@@ -160,7 +179,7 @@ class Project:
                 self.doc = doc           # with what car.toml has no place for, such as half-filled engine figures
             else:
                 # car.toml was edited outside the app: that is the newer work, so it is kept as it stands from here on
-                self.app = {**fresh, **{k: self.app[k] for k in ('converted_with', 'splits', 'sounds')}}
+                self.app = {**fresh, **{k: self.app[k] for k in ('converted_with', 'splits', 'sounds', 'axles', 'wheel', 'wheels_put') if k in self.app}}
         for s in ('project', 'source', 'car', 'body', 'maker', 'credits'):
             self.doc.setdefault(s, {})
         missing = [k for k in ('mod', 'label', 'model', 'title') if not self.doc['project'].get(k)]
@@ -241,6 +260,114 @@ class Project:
             c['url'] = c['url'] or str(extras.get('source', ''))
         self.save()
 
+    # ------------------------------------------------------------------ a model without wheels, and wheels from another model
+    def _axles(self, q):
+        src = self.doc['source']
+        if q == 'guess':
+            from . import arches, lampfit
+            if not src.get('front'):
+                raise ProjectError('Choose which way the car faces first.')
+            try:
+                places, sure = arches.guess(arches.turned(lampfit.surfaces(self.dir / 'work/view.glb'), src.get('up') or 'z', src['front']))
+            except (OSError, ValueError, LookupError) as e:
+                raise ProjectError('The model could not be measured. Read it again.') from e
+            return dict(places, sure=sure)
+        if q is None:
+            return None
+        out = {k: q.get(k) for k in PLACES}
+        if not all(isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v) for v in out.values()):
+            raise ProjectError('The wheels have no proper place.')
+        if out['front'] - out['rear'] < 2 * out['radius'] or min(out['radius'], out['width'], out['side']) <= 0:
+            raise ProjectError('The wheels would stand in each other there.')
+        return {**{k: round(float(v), 5) for k, v in out.items()}, 'sure': True}
+
+    def _turned(self, before):
+        """The car's front or up axis has changed: the wheels stay where they are on a car that is only turned round."""
+        now, a = self._facing(), self.app['axles']
+        if not a or now == before or not now[0]:
+            return
+        ring = ['-y', 'x', 'y', '-x']
+        if now[1] == before[1] and before[0] and (ring.index(now[0]) - ring.index(before[0])) % 4 == 2:
+            self.app['axles'] = {**a, 'front': -a['rear'], 'rear': -a['front'], 'mid': -a['mid']}
+        else:
+            self.app['axles'] = self._axles('guess')
+
+    def _facing(self):
+        return tuple((self.doc['source'].get(k) or d).lstrip('+') for k, d in (('front', ''), ('up', 'z')))
+
+    def plan_wheel(self, q):
+        """Write what Blender has to do with a wheel model: a new one, or the present one with other wishes."""
+        old = self.app['wheel'] or {}
+        if q.get('file'):
+            src = Path(str(q['file'])).expanduser()
+            if not src.is_file():
+                raise ProjectError(f'{src} was not found.')
+            file = bring_in(src, self.dir / 'references/wheel')
+            want = dict(file=file.relative_to(self.dir).as_posix(), tyre=None, flip=False)
+        elif old:
+            file, want = self.dir / old['file'], {k: old.get(k) for k in ('file', 'tyre', 'flip')}
+            if not file.is_file():
+                raise ProjectError('The wheel model is no longer in the project. Choose it again.')
+        else:
+            raise ProjectError('Choose a wheel model first.')
+        tyre = q.get('tyre', want['tyre'])
+        if not (tyre in (None, 'none', 'best') or isinstance(tyre, (int, float)) and 0.3 <= tyre <= 0.97):
+            raise ProjectError('The tyre must begin between 30 and 97 % of the wheel.')
+        want.update(tyre=tyre, flip=bool(q.get('flip', want['flip'])))
+        job = dict(want, file=str(file), kn5=str(KN5), tyre_name=guess._TYRE.pattern, drop_name=guess._DROP.pattern)
+        (self.dir / 'work/wheel_job.json').write_text(json.dumps(job), encoding='utf-8')
+        return want
+
+    def take_wheel(self, want):
+        made = self._json('work/wheel.json')
+        if not made:
+            raise ProjectError('The wheel could not be read: see the messages above.')
+        old = self.app['wheel'] or {}
+        same = old.get('file') == want['file']
+        picks = {r['was']: r for r in old.get('materials', [])} if same else {}
+        rows = []
+        for m in made['materials']:
+            dark = m['base'] and max(m['base'][:3]) < 0.04 and not m['textured']
+            role = 'plain' if dark or re.search(r'rubber|plastic|caliper|disc|disk|brake', m['was'], re.I) else 'chrome'
+            was = picks.get(m['was'], {})
+            rows.append({**m, 'role': was.get('role', role), **({'color': was['color']} if was.get('color') else {})})
+        if want['tyre'] == 'best':      # from here on the place it chose, for the slider
+            want = {**want, 'tyre': made['cut'] or 0.7 if made['tyre'] == 'cut' else None}
+        self.app['wheel'] = dict(want, materials=rows, tris=made['tris'], tyre_found=made['tyre'], credit=old.get('credit', '') if same else _made_by(self.dir / want['file']),
+                                 made=hashlib.sha256((self.dir / 'work/wheel.glb').read_bytes()).hexdigest()[:16])
+        self.app['parts_changed'] = True
+        self.save()
+
+    def _change_wheel(self, q):
+        w = self.app['wheel']
+        if q is None or not w:
+            self.app['wheel'] = None
+            return
+        if 'credit' in q:
+            w['credit'] = one_line(q['credit'])[:200]
+        for row in w['materials']:
+            pick = q.get('materials', {}).get(row['name'])
+            if pick:
+                if pick.get('role') in ('chrome', 'plain'):
+                    row['role'] = pick['role']
+                if 'color' in pick:
+                    row.pop('color', None)
+                    if re.fullmatch(r'#[0-9a-fA-F]{6}', pick['color'] or ''):
+                        row['color'] = pick['color']
+
+    def plan_wheels(self):
+        """Write what must stand on the car before carkit looks at it. Gives whether Blender has anything to do."""
+        if not (self.app['axles'] or self.app['wheel'] or self.app['wheels_put']):
+            return False
+        src = self.doc['source']
+        inch = re.search(r'R\s*(\d\d(?:\.\d)?)', str(self.doc.get('tires', {}).get('front', '')), re.I)
+        job = dict(axles=self.app['axles'], up=src.get('up') or 'z', front=src['front'], wheelbase_m=src.get('wheelbase_m'), rim=bool(self.app['wheel']),
+                   tyres=[n for n, r in self.app['parts'].items() if r == 'tyre'], rim_m=float(inch[1]) * 0.0127 if inch else None)
+        if not (self.app['axles'] or job['tyres']):
+            raise ProjectError('Mark the four tyres, or say that the model has no wheels.')
+        (self.dir / 'work/wheels_put.json').write_text(json.dumps(job), encoding='utf-8')
+        return True
+
     # ------------------------------------------------------------------ wheels cut into tyre and rim
     def _split_roles(self):
         for row in self.app['splits'].values():
@@ -289,6 +416,9 @@ class Project:
         self.save()
         return failed
 
+    def look_again(self):
+        self.inspection = self._json('work/inspection.json') or self.inspection
+
     def zips(self):
         return sorted((self.dir / 'dist').glob('*.zip')) if (self.dir / 'dist').is_dir() else []
 
@@ -335,8 +465,11 @@ class Project:
 
     def _rule(self, match, pick, info, suffix=''):
         role = pick.get('role', 'plain')
+        rule_colour = pick.get('flat') or pick.get('color')
         rule = {'match': match, 'name': guess.ROLES[role] + suffix}
         alpha = pick.get('alpha')
+        if role == 'paint' and info.get('blend') == 'BLENDED' and (rule_colour or not info.get('pictured', bool(info.get('textures')))):
+            alpha = 'opaque'         # carkit shades paint without a picture, and Blender refuses that for a see-through material
         if alpha in (None, '') and role == 'glass' and (info.get('alpha') or 1) >= 0.95 and not info.get('textures'):
             alpha = 0.3              # glass modelled as solid would hide the inside
         if isinstance(alpha, (int, float)) and not isinstance(alpha, bool):
@@ -352,6 +485,8 @@ class Project:
     def material_rules(self):
         mats = (self.inspection or {}).get('materials', {})
         rules = []
+        for row in (self.app['wheel'] or {}).get('materials', []):
+            rules.append(self._rule(f'^rim/{re.escape(row["name"])}$', row, {}, f'_w{row["name"].rsplit("_", 1)[1]}'))
         for i, (part, pick) in enumerate(sorted(self.app['only_part'].items())):
             o = next((o for o in (self.inspection or {}).get('objects', []) if o['name'] == part), None)
             for m in o['mats'] if o else []:
@@ -376,8 +511,11 @@ class Project:
         parts = self.app['parts']
         if parts and (self.app['made_here'] or self.app['parts_changed']):
             by = {r: [n for n, v in parts.items() if v == r] for r in guess.PARTS}
-            d['source']['parts'] = {'tyres': exactly(by['tyre']), 'wheels': exactly(by['wheel'] + by['rim'] + by['tyre']),
-                                    'rim': exactly(by['rim']), 'delete': exactly(by['delete'])}
+            old = by['wheel'] + by['rim'] + by['tyre']       # all of these come off the body
+            tyres = STAND_INS if self.app['axles'] else by['tyre']
+            rim = [OWN_RIM] if self.app['wheel'] else by['rim']
+            d['source']['parts'] = {'tyres': exactly(tyres), 'wheels': exactly(list(dict.fromkeys(old + tyres + rim))),
+                                    'rim': exactly(rim), 'delete': exactly(by['delete'])}
         rules = self.material_rules()
         if rules:
             d['materials'] = rules
@@ -500,13 +638,15 @@ class Project:
             d.setdefault(game, {}).setdefault('car', {})['category'] = k
         c = self.app['credits']
         who, by, licence, url = (one_line(c.get(k) or '') for k in ('converter', 'author', 'licence', 'url'))
+        wheel = one_line((self.app['wheel'] or {}).get('credit') or '')
         d['credits'].update(
-            author=(f'{who} (conversion), ' if who else '') + f'model by {by or "an unknown author"}',
+            author=(f'{who} (conversion), ' if who else '') + f'model by {by or "an unknown author"}' + (f', wheels by {wheel}' if wheel else ''),
             licence=licence or 'not stated',
             description=one_line(d['credits'].get('description') or title),
             readme=f'{title} - GT3 Revisited / GT4 Revisited conversion\n' + (f'Converted by {who}.\n' if who else '')
                    + f'\nCredits: the 3D model is by {by or "an unknown author"}' + (f' ({url})' if url else '')
                    + (f', licensed {licence}' if licence else ', licence not stated') + '.\n'
+                   + (f'The wheels are by {wheel}.\n' if wheel else '')
                    + (f'{name} and its model names are trademarks of their owner. ' if name else '')
                    + 'This is a fan-made mod, not affiliated with or endorsed by any car maker.\n')
 
@@ -523,6 +663,7 @@ class Project:
 
     # ------------------------------------------------------------------ changes from the app
     def change(self, body):
+        before = self._facing()
         for path, value in body.get('set', {}).items():
             keys = path.split('.')
             if keys[0] not in ('project', 'source', 'car', 'body', 'engine', 'drivetrain', 'tires', 'reference', 'maker', 'wheel', 'dealer',
@@ -533,12 +674,22 @@ class Project:
                 at = at.setdefault(k, {})
             if isinstance(value, str):
                 value = one_line(value)
+            if path == 'drivetrain.reverse' and value not in ('', None):
+                if not isinstance(value, (int, float)) or not 0.1 <= abs(value) <= 20:      # GT4 takes less than 0.1 for "not given"
+                    raise ProjectError('The reverse gear ratio must lie between 0.1 and 20.')
+                value = abs(value)
             if value in ('', None):
                 if path == 'project.title':
                     raise ProjectError('The mod needs a name.')
                 at.pop(keys[-1], None)
             else:
                 at[keys[-1]] = value     # a new title leaves the label alone: another label is another car to the games
+        if 'axles' in body:
+            self.app['axles'] = self._axles(body['axles']); self.app['parts_changed'] = True
+        else:
+            self._turned(before)
+        if 'wheel' in body:
+            self._change_wheel(body['wheel']); self.app['parts_changed'] = True
         if 'paints' in body:
             paints = {one_line(p['name']).replace('=', '-') or f'Colour {i + 1}': p['color'] for i, p in enumerate(body['paints'])
                       if re.fullmatch(r'#[0-9a-fA-F]{6}', p.get('color', ''))}
@@ -581,12 +732,17 @@ class Project:
         """Changes when the body must be converted again: anything carkit's prepare reads."""
         d = self.car_toml()
         cuts = {k: row['cut'] for k, row in self.app['splits'].items()}
-        return json.dumps([d['source'], d.get('materials'), d.get('night')] + ([cuts] if cuts else []), sort_keys=True)
+        a, w = self.app['axles'], self.app['wheel']
+        more = ([cuts] if cuts else []) + ([{k: a[k] for k in PLACES}] if a else []) + ([w['made']] if w else [])
+        return json.dumps([d['source'], d.get('materials'), d.get('night')] + more, sort_keys=True)
 
     def hubs(self):
         """The four wheel quarters of the marked tyres (as carkit finds them): how many have a tyre, and the model's own wheelbase."""
         if not self.inspection:
             return None
+        a = self.app['axles']
+        if a:
+            return dict(quarters=4, wheelbase=a['front'] - a['rear'])
         front = self.doc['source'].get('front', '')
         if (self.doc['source'].get('up') or 'z').lstrip('+') != 'z' or not front:
             return None
@@ -606,14 +762,17 @@ class Project:
         src = self.doc['source']
         if self.inspection:
             roles = set(self.app['parts'].values())
-            if 'tyre' not in roles:
-                out['parts'].append((True, 'Mark the four tyres.'))
+            if self.app['axles']:
+                if not self.app['axles'].get('sure'):
+                    out['parts'].append((False, 'The wheel arches were not all found. Check from the side that the wheels stand in them.'))
+            elif 'tyre' not in roles:
+                out['parts'].append((True, 'Mark the four tyres. If the model has no wheels, press “This model has no wheels”.'))
             else:
                 h = self.hubs()
                 if h and h['quarters'] < 4:
                     out['parts'].append((True, f'Tyres are marked at only {h["quarters"]} of the 4 corners.'))
-            if 'rim' not in roles:
-                out['parts'].append((False, "No rim is marked, so the car will wear its donor's wheels."))
+            if 'rim' not in roles and not self.app['wheel']:
+                out['parts'].append((False, "No rim is marked, so the car will wear its donor's wheels. You can add a wheel model of your own at any time."))
             if not src.get('front'):
                 out['parts'].append((True, 'Choose which way the car faces.'))
             if not any(r['role'] in ('paint', 'livery') for r in self.materials()):

@@ -207,6 +207,16 @@ class Projects(Temp):
             with self.assertRaises(pj.ProjectError):
                 curves.look(doc, {'text': bad})
 
+    def test_reverse_gear(self):
+        p = self.make()
+        p.change({'set': {'drivetrain.reverse': -3.46}})     # some spec sheets write it so
+        self.assertEqual(tomllib.loads((p.dir / 'car.toml').read_text())['drivetrain'], {'reverse': 3.46})
+        for bad in (0.05, 0, 100, 'fast'):
+            with self.assertRaises(pj.ProjectError):
+                p.change({'set': {'drivetrain.reverse': bad}})
+        p.change({'set': {'drivetrain.reverse': None}})
+        self.assertNotIn('drivetrain', p.car_toml())
+
     def test_makers(self):
         p = self.make()
         for name, bring in (('Volkswagen', (False, False)), ('Citroën', (False, False)), ('Mercedes', (False, False)), ('Volvo', (True, False)), ('Koenigsegg', (True, True))):
@@ -313,6 +323,122 @@ readme = "mine"
         with self.assertRaises(pj.ProjectError):
             pj.Project.create(self.tmp / 'cars/y', self.tmp / 'x.txt', 'Y', '')
         self.assertFalse((self.tmp / 'cars/y').exists())
+
+
+class OwnWheels(Temp):
+    def glb(self, path, tri):
+        """A GLB with these triangles and nothing else."""
+        import numpy as np
+        tri = np.asarray(tri, np.float32); n = len(tri) * 3
+        data = tri.tobytes() + np.arange(n, dtype=np.uint32).tobytes()
+        j = json.dumps(dict(meshes=[dict(primitives=[dict(attributes=dict(POSITION=0), indices=1)])],
+                            accessors=[dict(bufferView=0, componentType=5126, count=n, type='VEC3'), dict(bufferView=1, componentType=5125, count=n, type='SCALAR')],
+                            bufferViews=[dict(byteLength=n * 12), dict(byteOffset=n * 12, byteLength=n * 4)])).encode()
+        j += b' ' * (-len(j) % 4)
+        path.write_bytes(b'glTF' + struct.pack('<II', 2, 28 + len(j) + len(data)) + struct.pack('<I', len(j)) + b'JSON' + j + struct.pack('<I', len(data)) + b'BIN\0' + data)
+
+    def bare(self):
+        """A plain 4 m body, nose ahead (+z), with wheel arches 0.35 m round at z = 1.25 and -1.3; car frame, triangles."""
+        import numpy as np
+        out = []
+        z = np.linspace(-2, 2, 161)
+        def under(v):
+            for c in (1.25, -1.3):
+                if abs(v - c) < 0.35:
+                    return 0.3 + (0.35 ** 2 - (v - c) ** 2) ** 0.5
+            return 0.2
+        for a, b in zip(z, z[1:]):
+            for x in (-0.85, 0.85):
+                p, q, r, s = [x, under(a), a], [x, under(b), b], [x, 1.2, b], [x, 1.2, a]
+                out += [[p, q, r], [p, r, s]]
+        return np.array(out)
+
+    def test_arches_are_found_whichever_way_the_car_lies(self):
+        import numpy as np
+        from carmaker import arches
+        tri = self.bare()
+        for up in ('z', 'y', '-y', '-z', 'x', '-x'):
+            for front in ('-y', '+y', '+x', '-x'):
+                ways = arches.turned(np.eye(3).reshape(3, 1, 3), up, front).reshape(3, 3)      # where each axis of the file goes
+                lying = tri @ np.linalg.inv(ways)
+                got, sure = arches.guess(arches.turned(lying, up, front))
+                self.assertTrue(sure, (up, front))
+                for k, want in dict(front=1.25, rear=-1.3, side=0.85, mid=0).items():
+                    self.assertAlmostEqual(got[k], want, delta=0.17 if k == 'side' else 0.03, msg=(up, front, k))
+                self.assertTrue(0.24 < got['radius'] < 0.36 and 0.2 < got['height'] < 0.4, got)
+
+    def bare_project(self):
+        p = self.make([o for o in car() if o['name'] in ('shell', 'front lights', 'rear lights')])
+        self.glb(p.dir / 'work/view.glb', self.bare())
+        return p
+
+    def test_a_car_without_wheels_goes_on(self):
+        p = self.bare_project()
+        self.assertTrue(any(must and 'no wheels' in t for must, t in p.todo()['parts']))
+        with self.assertRaises(pj.ProjectError):        # "wheels" of nothing must not reach carkit
+            p.app['wheels_put'] = True; p.plan_wheels()
+        p.app['wheels_put'] = False
+        p.change({'axles': 'guess'})
+        self.assertFalse(any(must for must, _ in p.todo()['parts']))
+        parts = p.car_toml()['source']['parts']
+        for n in pj.STAND_INS:
+            self.assertTrue(re.search(parts['tyres'], n) and re.search(parts['wheels'], n))
+        self.assertEqual(parts['rim'], '')
+        self.assertTrue(p.plan_wheels())
+        a = dict(p.app['axles'])
+        p.change({'set': {'source.front': '+y'}})       # turned round: they stay in their arches
+        self.assertAlmostEqual(p.app['axles']['front'], -a['rear']); self.assertAlmostEqual(p.app['axles']['rear'], -a['front'])
+        key = p.shape_key()
+        p.change({'axles': {**p.app['axles'], 'radius': 0.33}})
+        self.assertNotEqual(key, p.shape_key())
+        self.assertEqual(pj.Project(p.dir).app['axles'], p.app['axles'])
+        for bad in ({**a, 'front': a['rear']}, {**a, 'radius': 0}, {**a, 'mid': None}, {**a, 'side': float('nan')}, {}):
+            with self.assertRaises(pj.ProjectError):
+                p.change({'axles': bad})
+        p.change({'axles': None})
+        self.assertTrue(any(must for must, _ in p.todo()['parts']))
+
+    def test_a_wheel_model_takes_the_rims_place(self):
+        p = self.make(); (self.tmp / 'w.glb').write_bytes(b'glTF')
+        before = p.shape_key()
+        want = p.plan_wheel({'file': str(self.tmp / 'w.glb')})
+        self.assertEqual(want, dict(file='references/wheel/w.glb', tyre=None, flip=False))
+        (p.dir / 'work/wheel.glb').write_bytes(b'one')
+        row = lambda i, was, base=(0.5, 0.5, 0.5, 1): dict(name=f'own_wheel_{i}', was=was, base=list(base), textured=False)
+        (p.dir / 'work/wheel.json').write_text(json.dumps(dict(materials=[row(1, 'Alu'), row(2, 'Nuts', (0, 0, 0, 1))], tyre='name', cut=None, tris=10)))
+        p.take_wheel(want)
+        self.assertEqual([m['role'] for m in p.app['wheel']['materials']], ['chrome', 'plain'])
+        p.change({'wheel': {'credit': 'Bob; (CC BY)', 'materials': {'own_wheel_2': {'color': '#112233'}}}})
+        d = p.car_toml()
+        self.assertTrue(re.search(d['source']['parts']['rim'], pj.OWN_RIM)); self.assertFalse(re.search(d['source']['parts']['rim'], 'rim0'))
+        self.assertTrue(re.search(d['source']['parts']['wheels'], 'rim0'))      # the model's own rims still come off
+        first = next(r for r in d['materials'] if re.search(r['match'], 'rim/own_wheel_2'))
+        self.assertEqual((first['name'], first['color']), ('trim_part_w2', '#112233'))
+        self.assertIn('wheels by Bob, (CC BY)', d['credits']['author'])
+        self.assertNotEqual(before, p.shape_key())
+        # other wishes for the same model keep the colours; its best cut becomes the slider's place
+        (p.dir / 'work/wheel.json').write_text(json.dumps(dict(materials=[row(1, 'Nuts', (0, 0, 0, 1))], tyre='cut', cut=0.71, tris=5)))
+        p.take_wheel(p.plan_wheel({'tyre': 'best'}))
+        self.assertEqual((p.app['wheel']['tyre'], p.app['wheel']['materials'][0]['color']), (0.71, '#112233'))
+        with self.assertRaises(pj.ProjectError):
+            p.plan_wheel({'tyre': 2})
+        self.assertEqual(pj.Project(p.dir).app['wheel'], p.app['wheel'])
+        p.change({'wheel': None})
+        self.assertEqual(p.shape_key(), before)
+
+    def test_see_through_paint_without_a_picture_is_made_solid(self):
+        # Blender: 'Object "..." is not enabled for rendering'
+        p = self.make(); m = p.inspection['materials']['carpaint']
+        rule = lambda: next(r for r in p.material_rules() if re.search(r['match'], 'shell/carpaint'))
+        self.assertNotIn('alpha', rule())
+        m['blend'] = 'BLENDED'
+        self.assertEqual(rule()['alpha'], 'opaque')
+        m.update(textures=[dict(name='bumps')], pictured=False)
+        self.assertEqual(rule()['alpha'], 'opaque')
+        m['pictured'] = True
+        self.assertNotIn('alpha', rule())               # its picture may have holes in it: as before
+        p.change({'materials': {'carpaint': {'role': 'paint', 'flat': True}}})
+        self.assertEqual(rule()['alpha'], 'opaque')
 
 
 class Lamps(unittest.TestCase):

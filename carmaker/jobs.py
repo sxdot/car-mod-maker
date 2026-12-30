@@ -20,6 +20,7 @@ FROZEN = getattr(sys, 'frozen', False)
 ROOT = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent))
 CARKIT = ROOT / 'carkit' / 'carkit.py'
 VIEW = ROOT / 'carmaker' / 'blender' / 'export_view.py'
+WHEELS = ROOT / 'carmaker' / 'blender' / 'own_wheels.py'
 
 
 class Failed(Exception):
@@ -173,6 +174,16 @@ class Job:
         if failed:
             raise Failed(f'No tyre could be told apart in {", ".join(failed)}. Try setting where the tyre begins, or choose only wheels.')
 
+    def do_wheel(self):
+        """A wheel model of the person's own: read it, and make the rim that goes on the car."""
+        p = self.project
+        want = p.plan_wheel(self.args)
+        code, out = self.blender(WHEELS, 'Reading the wheel model', 'take', must=False)
+        if code:
+            told = [x[12:] for x in out if x.startswith('own wheels: ')]
+            raise Failed((told[-1][:1].upper() + told[-1][1:]) if told else 'The wheel model could not be read. The messages say why.')
+        p.take_wheel(want)
+
     def do_sounds(self):
         """The loops -> the games' banks, and a run through the revs to listen to."""
         p, s = self.project, self.project.app['sounds']
@@ -195,15 +206,24 @@ class Job:
             snd.pack(self.project)
 
     def view3d(self, split, step):
-        p, blender = self.project, settings.load()['blender']
-        self.run([*nice(), blender, '-b', '--factory-startup', '--python-exit-code', '1', '-t', '4', '--python', VIEW, '--', p.dir / 'work',
-                  split], step)
+        self.blender(VIEW, step, split)
+
+    def blender(self, script, step, *args, must=True):
+        return self.run([*nice(), settings.load()['blender'], '-b', '--factory-startup', '--python-exit-code', '1', '-t', '4', '--python', script, '--',
+                         self.project.dir / 'work', *args], step, must)
 
     def do_convert(self):
         p = self.project
         self._ready(p, ('parts', 'materials'), wheelbase=True)
+        if any('pictured' not in m for m in (p.inspection or {}).get('materials', {}).values()):
+            self.view3d('0', 'Looking at the materials')        # a car read by version 0.1.1 or older
+            p.look_again()
         p.save()
         key = p.shape_key()
+        if p.plan_wheels():
+            self.blender(WHEELS, 'Putting the wheels on', 'put')
+            p.app['wheels_put'] = bool(p.app['axles'] or p.app['wheel'])
+            p.save()
         self.carkit('prepare', 'Converting the body and the rim')
         p.app['converted_with'] = key
         if p.app['made_here'] and p.app['lamps'] is None:

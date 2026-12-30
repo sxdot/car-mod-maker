@@ -106,7 +106,7 @@ const Viewer = (() => {
   };
   api.clear = () => {
     for (const m of parts) { root.remove(m); m.geometry.dispose(); if (m.userData.flat) m.userData.flat.dispose(); if (m.userData.own.map) m.userData.own.map.dispose(); m.userData.own.dispose(); }
-    parts = []; api.marks([]); draw();
+    parts = []; api.marks([]); api.rims(''); draw();
   };
   api.bounds = list => { const b = new T.Box3(); (list || parts).forEach(m => b.union(m.geometry.boundingBox)); return b; };
   api.fit = () => {
@@ -155,7 +155,30 @@ const Viewer = (() => {
     g.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(...dir).normalize()); g.position.set(...at);
     return g;
   };
-  api.tyre = (at, r, w) => { const m = new T.Mesh(new T.CylinderGeometry(r, r, w, 36), new T.MeshStandardMaterial({color: 0x222426, roughness: 0.9})); m.rotation.z = Math.PI / 2; m.position.set(...at); return m; };
+  /* A plain tyre; out: the way its axle points. open: a ring, for a rim to show in. */
+  api.tyre = (at, r, w, out = [1, 0, 0], open = false) => {
+    const mat = new T.MeshStandardMaterial({color: 0x222426, roughness: 0.9, side: T.DoubleSide}), k = 0.68 * r, h = w / 2;
+    const g = open ? new T.LatheGeometry([[k, -h], [r * 0.96, -h], [r, -h * 0.8], [r, h * 0.8], [r * 0.96, h], [k, h], [k, -h]].map(p => new T.Vector2(...p)), 48) : new T.CylinderGeometry(r, r, w, 36);
+    const m = new T.Mesh(g, mat); m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), new T.Vector3(...out).normalize()); m.position.set(...at); return m;
+  };
+  /* The person's own rim at each of these places: {at, r, out}. The file is read once. */
+  const rims = new T.Group(); scene.add(rims); let rimUrl = '', rimParts = [], rimWant = null;
+  api.rims = async (url, places, look) => {
+    rims.clear(); rimWant = url ? [places, look] : null;
+    if (!url) return draw();
+    if (url !== rimUrl) { rimUrl = url; rimParts = []; const got = await read(url); if (rimUrl !== url) return; rimParts = got; }
+    if (!rimWant || !rimParts.length) return;
+    [places, look] = rimWant; rims.clear();
+    for (const p of places) {
+      const x = new T.Vector3(...p.out).normalize(), y = new T.Vector3(0, 1, 0), g = new T.Group();
+      g.matrixAutoUpdate = false;
+      g.matrix.makeBasis(x, y, x.clone().cross(y)).scale(new T.Vector3(p.r, p.r, p.r)).setPosition(...p.at);
+      for (const m of rimParts) { const c = look(m.userData.material); if (!m.userData.first) m.userData.first = {color: m.material.color.clone(), map: m.material.map};
+        m.material.color.copy(m.userData.first.color); m.material.map = c ? null : m.userData.first.map; if (c) m.material.color.set(c); m.material.needsUpdate = true; g.add(new T.Mesh(m.geometry, m.material)); }
+      rims.add(g);
+    }
+    draw();
+  };
 
   // ---------------------------------------------------------------- mouse and touch
   const fingers = new Map(); let moved = 0, pinch = 0;
