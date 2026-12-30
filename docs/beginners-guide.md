@@ -61,25 +61,18 @@ If tyre and rim are one single piece, click the wheel and press **Split tyre fro
 
 ## 4. Materials
 
-Every colour here stands for a material. The app guesses from the names in the model, and some guesses are wrong. On this
-car the grille, mirrors and door handles are red, which means *tail lamp*:
+Every colour here stands for a material. The app guesses from the names in the model. Most guesses are right, but look at the
+car from all sides. Here the front indicators are yellow, which means *headlamp*:
 
-![The first guesses: the grille, mirrors and handles are wrongly red](guide/materials-first.jpg)
+![The first guesses: only the front indicators are wrong here](guide/materials-first.jpg)
 
-Click the grille and choose **Plain** under **It is**. Everything of the same material changes with it. The chosen
-material is shown in orange:
+Click an indicator. Under **It is**, choose **Glass**, and under **Seen through**, choose **By its picture (soft)**. Everything of
+the same material changes with it. The chosen material is shown in orange:
 
-![The grille's material is chosen and set to Plain](guide/materials-fix.jpg)
+![The indicators' material is chosen and set to Glass](guide/materials-fix.jpg)
 
-Change these for the Mercedes. You can also pick them from the list on the right:
-
-| Material | Set it to | Why |
-|---|---|---|
-| `Car_Plastic_Detail` and `Car_Plastic_Detail_Ext_Door` | Plain | grille, mirrors, handles and seals are not lamps |
-| `black` | Plain | black trim must not take the paint's colour |
-| `gauge_emissive` | Plain | these are the dials inside |
-| `Car_turn_light` | Glass, seen through *By its picture (soft)* | the front indicators |
-| `Car_Windows_All_black` | Glass, seen through *Almost clear* | the glass over the headlamps |
+The glass over the headlamps should be clearer. Choose `Car_Windows_All_black` in the list on the right and set **Seen through** to
+**Almost clear**.
 
 **The rear glass** needs a colour, or it looks white in the game. Press **Back**. Click the red glass (or choose
 `Car_backlight_glass_red` and `Car_backlight_glass_red.001` in the list) and set it to **Glass**, seen through **Dark**, with a
@@ -145,14 +138,14 @@ Press **Convert the body** and wait a few minutes. The car then has its real siz
 It may say that the width or height differs from the real car. That is fine here: the mirrors and the aerial are counted. If
 the *length* is far off, check the wheelbase.
 
-**Put the lamps on the glass.** The app often places them on the reflector, behind the glass, where their glow is weak or
-hidden. Choose a lamp in the list, press **Move**, and click the glass in front of it. The other side follows by itself. **Face
-straight** points it ahead.
+**Check the lamps.** The yellow dots are headlamps and the red dots are tail lamps. Look at the front and the back. Each dot
+should sit on the glass of a real lamp, as it does here:
 
-![Moving a headlamp onto its glass](guide/lamp-move.jpg)
+![The lamps the app found, on their glass](guide/lamps-found.jpg)
 
-Two headlamps and two tail lamps on each side are enough for this car. **Delete** the ones that are left over, and add a missing
-one with the buttons under **Add a lamp**.
+This car needs no change. If a lamp of yours is in the wrong place, choose it in the list, press **Move**, and click the right
+spot on the car. The other side follows by itself. **Face straight** points it ahead. **Delete** the ones that are not lamps, and
+add a missing one with the buttons under **Add a lamp**. Two on each side, front and rear, are enough for most cars.
 
 **Place the exhaust.** Press **Back**, then **Add one pipe**, and click the end of the pipe. This car has two pipes next to each
 other, so do it twice. For a car with one pipe on each side, use **Add a pair**. GT4 shows flames here on hard upshifts.

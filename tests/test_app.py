@@ -88,7 +88,9 @@ class Guesses(unittest.TestCase):
 
     def test_materials(self):
         for name, role in {'carPaint': 'paint', 'WindowGlass': 'glass', 'Tail_Light': 'tail', 'headlight_glass': 'glass', 'headlight': 'head', 'DRL': 'drl',
-                           'chrome_trim': 'chrome', 'interior_metal': 'plain', 'decals': 'livery', 'discovery': 'plain', 'break_light': 'tail'}.items():
+                           'chrome_trim': 'chrome', 'interior_metal': 'plain', 'decals': 'livery', 'discovery': 'plain', 'break_light': 'tail',
+                           'Car_Plastic_Detail': 'plain', 'PlasticDetail': 'plain', 'black': 'plain', 'Autolack': 'paint', 'taillight': 'tail', 'RearTail': 'tail',
+                           'gauge_emissive': 'plain', 'gauge_glass': 'glass', 'Car_Plastic_Detail_Ext_Door': 'plain', 'paint_details': 'paint'}.items():
             self.assertEqual(guess.material_role(name), role, name)
 
     def test_shared_beginning_is_ignored(self):
@@ -346,6 +348,18 @@ class Lamps(unittest.TestCase):
         lamp = lambda kind, z: pj.clean_lamp(dict(kind=kind, at=[[0.6, 0.7, z]]))
         self.assertEqual([(x['kind'], x['at'][0][2]) for x in jobs.sort_lamps([lamp('head', -1.8), lamp('head', 1.9), lamp('rear', -1.79)])], [('head', 1.9), ('rear', -1.79)])
         self.assertEqual([x['kind'] for x in jobs.sort_lamps([lamp('head', -1.8)])], ['rear'])
+
+    def test_lamps_come_out_to_the_glass(self):
+        import numpy as np
+        from carmaker import lampfit
+        pane = lambda z: [[[0, 0, z], [1, 0, z], [1, 1, z]], [[0, 0, z], [1, 1, z], [0, 1, z]]]
+        tri = np.array(pane(1.82) + pane(1.9) + pane(3.0) + pane(-2.0), float)      # a reflector, its glass, something far ahead, the rear glass
+        lamp = lambda kind, x, z, **more: pj.clean_lamp(dict(kind=kind, at=[[x, 0.6, z]], faces=[0.3, 0.2, 0.9], **more))
+        got = lampfit.fit([lamp('head', 0.5, 1.82), lamp('head', 0.53, 1.81), lamp('head', 0.3, 1.82), lamp('rear', 0.5, -1.95, brake={'at': [[0.5, 0.6, -1.95]], 'scale': 0.7}),
+                           lamp('head', 1.5, 1.82), dict(kind='head', raw='1 2 3')], tri)
+        self.assertEqual([x['at'][0] for x in got[:4]], [[0.5, 0.6, 1.905], [0.3, 0.6, 1.905], [0.5, 0.6, -2.005], [1.5, 0.6, 1.82]])
+        self.assertEqual((got[0]['faces'], got[2]['faces'], got[3]['faces']), ([0, 0, 1], [0, 0, -1], [0.3, 0.2, 0.9]))
+        self.assertEqual((got[2]['brake']['at'], got[2]['brake']['scale'], got[4]['raw']), ([[0.5, 0.6, -2.005]], 0.7, '1 2 3'))
 
 
 @unittest.skipUnless(sys.platform.startswith('linux'), 'Linux processes')

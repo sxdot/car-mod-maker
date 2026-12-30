@@ -28,26 +28,27 @@ _DROP = re.compile(rf'shadow|icosphere|{_W}ground{_E}|{_W}floor_?plane|collider|
 
 _MATERIAL = [   # first match wins
     ('drl', re.compile(rf'{_W}drl|daytime|running_?light|angel_?eye|halo', re.I)),
-    ('tail', re.compile(r'tail|rear_?(?:light|lamp)|(?:brake|break|stop)_?(?:light|lamp)|red_?(?:glass|lens|light|lamp)|(?:light|lamp)s?_?red', re.I)),
+    ('tail', re.compile(r'(?<!de)(?<!re)tail|rear_?(?:light|lamp)|(?:brake|break|stop)_?(?:light|lamp)|red_?(?:glass|lens|light|lamp)|(?:light|lamp)s?_?red', re.I)),
     ('glass', re.compile(r'(?:head|front)_?(?:light|lamp)s?_?(?:glass|cover|lens)|(?:glass|cover)_?(?:head|front)_?(?:light|lamp)|light_?glass|glass_?light', re.I)),
     ('head', re.compile(rf'head_?(?:light|lamp)|front_?(?:light|lamp)|{_W}(?:light|lamp)s?{_E}|light_?r{_E}|fog|xenon|{_W}bulb|emissi', re.I)),
     ('glass', re.compile(rf'glass|window|windscreen|windshield|{_W}vidro|{_W}vitre|scheibe', re.I)),
     ('chrome', re.compile(rf'chrome|mirror|{_W}metal{_E}|alumin|steel|exhaust|silver|{_W}rims?{_E}|{_W}alloy', re.I)),
     ('livery', re.compile(r'livery|decal|sponsor|sticker|badge|emblem|logo|plate', re.I)),
-    ('paint', re.compile(rf'paint|carros|lack{_E}|{_W}body(?:work|color|colour|shell)?{_E}|{_W}ext(?:erior)?{_E}', re.I)),
+    ('paint', re.compile(rf'paint|carros|(?<![bs])lack{_E}|{_W}body(?:work|color|colour|shell)?{_E}|{_W}ext(?:erior)?{_E}', re.I)),
 ]
 
 
 def material_role(name, info=None):
     """The most likely role of a source material, from its name (and from its transparency when the name says nothing)."""
     bare = re.sub(r'(?<=[a-z])(?=[A-Z])', '_', name)     # carPaint -> car_Paint
-    if re.search(r'interior|cockpit|leather|carpet|seat|dash', bare, re.I):
+    if re.search(r'interior|cockpit|leather|carpet|seat|dash|(?:gauge|speedo|tacho)(?!.*glass)', bare, re.I):
         return 'plain'
     if re.search(rf'metal_?paint|paint_?metal|metallic_?paint', bare, re.I):
         return 'paint'
     for role, rx in _MATERIAL:
         if rx.search(bare):
-            return role
+            trim = role == 'paint' and re.search(r'detail|plastic', bare, re.I) and not re.search(r'paint', bare, re.I)
+            return 'plain' if trim else role     # "Ext_Details" is what sits on the paint
     alpha = (info or {}).get('alpha')
     return 'glass' if alpha is not None and alpha < 0.95 else 'plain'
 

@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import signal
+import struct
 import subprocess
 import sys
 import threading
@@ -12,7 +13,7 @@ import tomllib
 from pathlib import Path
 
 from . import project as pj
-from . import settings, site
+from . import lampfit, settings, site
 from . import sounds as snd
 
 FROZEN = getattr(sys, 'frozen', False)
@@ -215,10 +216,16 @@ class Job:
         text = '\n'.join(out)
         at = text.find('[[lamps.')
         try:
-            return sort_lamps([pj.clean_lamp(x) for x in pj.lamps_from_toml(tomllib.loads(text[at:]).get('lamps', {}))]) if at >= 0 else []
+            found = sort_lamps([pj.clean_lamp(x) for x in pj.lamps_from_toml(tomllib.loads(text[at:]).get('lamps', {}))]) if at >= 0 else []
         except (tomllib.TOMLDecodeError, pj.ProjectError):
             self.lines.append('The lamp suggestions could not be read: place the lamps by hand.')
             return []
+        try:
+            files = json.loads((self.project.dir / 'work/conversion.json').read_text(encoding='utf-8'))['files']
+            return lampfit.fit(found, lampfit.surfaces(self.project.dir / 'work' / files['day'])) if found else []
+        except (OSError, ValueError, LookupError, TypeError, struct.error) as e:
+            self.lines.append(f'The lamps could not be brought to their glass ({e}): move them by hand.')
+            return found
 
     def do_lamps(self):
         if not self.project.converted():
