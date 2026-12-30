@@ -47,3 +47,9 @@ img.sheet{width:100%;border-radius:8px;border:1px solid var(--line)}
 table{width:100%;border-collapse:collapse;font-size:13.5px}td,th{text-align:left;padding:4px 6px;border-bottom:1px solid var(--line)}td.n{text-align:right;font-variant-numeric:tabular-nums}
 tr.pick{cursor:pointer}tr.pick:hover{background:var(--accent-soft)}
 @media(max-width:900px){main{flex-direction:column}#panel{width:auto;height:52%;border-left:0;border-top:1px solid var(--line)}}
+
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0}.shots img{width:100%;border-radius:6px;border:1px solid var(--line);display:block}.shots label{font-size:12.5px}
+label.tick{display:block;margin:8px 0}label.tick input,.shots input{width:auto;display:inline}
+audio{width:100%;margin:8px 0}h3{font-size:14.5px;margin:14px 0 4px}#panel input.revs{width:84px;margin:0}.list .item input,.list .item button{flex:none}
+svg.curve{width:100%;touch-action:none}svg.curve text{fill:var(--soft);font-size:11px}svg.curve .grid{stroke:var(--line)}svg.curve .red{stroke:#ff5c4d;stroke-dasharray:4 4}svg.curve polyline{fill:none;stroke-width:2.5}svg.curve .torque{stroke:#ff9a3d}svg.curve .power{stroke:#5aa9f0}svg.curve .point{fill:#ff9a3d;cursor:ns-resize}
+table.gears{width:100%;font-size:13.5px;margin:10px 0}table.gears td,table.gears th{text-align:left;padding:3px 6px}

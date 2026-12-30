@@ -12,7 +12,8 @@ import tomllib
 from pathlib import Path
 
 from . import project as pj
-from . import settings
+from . import settings, site
+from . import sounds as snd
 
 FROZEN = getattr(sys, 'frozen', False)
 ROOT = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parent.parent))
@@ -40,6 +41,32 @@ def end_session(leader):
         pass
 
 
+def end_tree(pid):
+    if os.name == 'nt':     # Blender and the tools are children of carkit: end the whole tree
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
+    else:
+        end_session(pid)
+
+
+def nice():
+    return ['nice', '-n', '19', 'ionice', '-c', '3'] if sys.platform.startswith('linux') and shutil.which('nice') and shutil.which('ionice') else []
+
+
+def _gt3(course, yaw):
+    return {'GT3R_RACE': f'course={course},car=CAR,cam=4,oyaw={yaw},opitch=0.12,odist=5.5,hud=0,paint=0', 'GT3R_SHOT_FRAME': '200'}, []
+
+
+def _gt4(course, eye, *more):
+    return {'GT4R_RACE': f'course={course},car=CAR,cars=1,paint=0,view=chase,start=none,hud=0,eye={eye}'}, list(more) or ['--shot-frame', '120']
+
+
+# (name, environment, more arguments): the car at a standstill on the start line, by day and at night
+SHOTS = {'gt3r': [('day-front', *_gt3('trialmt', 5.74)), ('day-rear', *_gt3('trialmt', 2.6)), ('night-front', *_gt3('route5', 2.6)), ('night-rear', *_gt3('route5', 5.74))],
+         'gt4r': [('day-front', *_gt4('tsukuba', '-153.6:11.3:-178.2:-156.6:10.75:-175.4')), ('day-rear', *_gt4('tsukuba', '-161.6:11.3:-172.4:-158.2:10.75:-175.4')),
+                  ('night-front', *_gt4('route5', '-243.6:1.1:-3.6:-237.9:0.5:-1.2')),
+                  ('night-rear', *_gt4('route5', '-232.0:1.3:0.8:-237.9:0.6:-1.2', '--keys', 'wait60,brake=1', '--shot-frame', '200'))]}
+
+
 def sort_lamps(lamps):
     """Many models give the lamps at both ends one material, and carkit then calls them all headlamps: one that sits at the
     back of the car is a rear lamp, and is left out when a rear lamp is there already."""
@@ -54,8 +81,8 @@ def sort_lamps(lamps):
 
 
 class Job:
-    def __init__(self, kind, project):
-        self.kind, self.project = kind, project
+    def __init__(self, kind, project, args=None):
+        self.kind, self.project, self.args = kind, project, args or {}
         self.lines, self.step, self.state, self.error = [], '', 'running', ''
         self.proc, self.stopped = None, False
         self.lock = threading.Lock()
@@ -71,10 +98,7 @@ class Job:
             p = self.proc
         if p and p.poll() is None:
             try:
-                if os.name == 'nt':     # Blender and the tools are children of carkit: end the whole tree
-                    subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True, creationflags=subprocess.CREATE_NO_WINDOW)
-                else:
-                    end_session(p.pid)
+                end_tree(p.pid)
             except OSError:
                 pass
 
@@ -91,7 +115,7 @@ class Job:
             self.error = f'{type(e).__name__}: {e}'; self.state = 'stopped' if self.stopped else 'failed'
 
     # ------------------------------------------------------------------ running things
-    def run(self, cmd, step, must=True):
+    def run(self, cmd, step, must=True, env=None, seconds=None):
         self.step = step
         self.lines.append(f'== {step}')
         kw = dict(creationflags=subprocess.CREATE_NO_WINDOW | subprocess.BELOW_NORMAL_PRIORITY_CLASS) if os.name == 'nt' else dict(start_new_session=True)
@@ -100,14 +124,20 @@ class Job:
                 raise Failed('Stopped.')
             try:
                 self.proc = subprocess.Popen([str(c) for c in cmd], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-                                             env=settings.environment(settings.load()), cwd=self.project.dir, encoding='utf-8', errors='replace', **kw)
+                                             env={**settings.environment(settings.load()), **(env or {})}, cwd=self.project.dir, encoding='utf-8', errors='replace', **kw)
             except OSError as e:
                 raise Failed(f'{Path(str(cmd[0])).name} could not be started: {e}') from e
+        proc = self.proc
+        late = threading.Timer(seconds, lambda: end_tree(proc.pid)) if seconds else None
+        if late:
+            late.daemon = True; late.start()
         out = []
         for line in self.proc.stdout:
             line = line.rstrip()
             out.append(line); self.lines.append(line)
         code = self.proc.wait()
+        if late:
+            late.cancel()
         if self.stopped:
             raise Failed('Stopped.')
         if code and must:
@@ -124,11 +154,49 @@ class Job:
         p = self.project
         p.save()
         self.carkit('inspect', 'Reading the model')
-        blender = settings.load()['blender']
-        nice = ['nice', '-n', '19', 'ionice', '-c', '3'] if sys.platform.startswith('linux') and shutil.which('nice') and shutil.which('ionice') else []
-        self.run([*nice, blender, '-b', '--factory-startup', '--python-exit-code', '1', '-t', '4', '--python', VIEW, '--', p.dir / 'work',
-                  '1' if p.app['made_here'] else '0'], 'Making the 3D view')
+        p.plan_splits({}, fresh=True)
+        self.view3d('1' if p.app['made_here'] else '0', 'Making the 3D view')
+        lost = p.take_splits()
         p.after_import()
+        if lost:
+            self.lines.append('These wheels could not be cut again: ' + ', '.join(lost))
+
+    def do_split(self):
+        p = self.project
+        cuts, undo = self.args.get('cuts') or {}, self.args.get('undo') or []
+        if (p.doc['source'].get('up') or 'z').lstrip('+') != 'z':
+            raise Failed('Wheels can only be cut on a car that stands on its wheels in its own file.')
+        p.plan_splits(cuts, undo)
+        self.view3d('0', 'Cutting the tyres from the rims')
+        failed = [x for x in p.after_split() if x in cuts]
+        if failed:
+            raise Failed(f'No tyre could be told apart in {", ".join(failed)}. Try setting where the tyre begins, or choose only wheels.')
+
+    def do_sounds(self):
+        """The loops -> the games' banks, and a run through the revs to listen to."""
+        p, s = self.project, self.project.app['sounds']
+        if p.sound_problem():
+            raise Failed(p.sound_problem())
+        d = p.dir / 'work/sounds'
+        shutil.rmtree(d, ignore_errors=True); d.mkdir(parents=True)
+        loops = {k: {str(r['rpm']): str(p.dir / r['file']) for r in s[k]} for k in snd.LOOPS if s.get(k)}
+        if loops:
+            (d / 'job.json').write_text(json.dumps(dict(out=str(d), fade=s.get('fade', 40), loops=loops)), encoding='utf-8')
+            first = [sys.executable] if FROZEN else [sys.executable, ROOT / 'car-mod-maker.py']
+            _, out = self.run([*nice(), *first, '--sounds', d / 'job.json'], 'Making the engine sounds', must=False)
+            if not all((d / f'{k}.wav').is_file() for k in loops):
+                told = [x[7:] for x in out if x.startswith('error: ')]
+                raise Failed(told[-1] if told else 'The sounds could not be made. The messages say why.')
+        (d / 'key').write_text(snd.key(s, p.dir))
+
+    def packed(self):
+        if any(self.project.app['sounds'].get(k) for k in (*snd.LOOPS, *snd.EFFECTS)):
+            snd.pack(self.project)
+
+    def view3d(self, split, step):
+        p, blender = self.project, settings.load()['blender']
+        self.run([*nice(), blender, '-b', '--factory-startup', '--python-exit-code', '1', '-t', '4', '--python', VIEW, '--', p.dir / 'work',
+                  split], step)
 
     def do_convert(self):
         p = self.project
@@ -160,7 +228,9 @@ class Job:
 
     def do_build(self):
         p = self.project
-        self._ready(p, ('parts', 'materials', 'details'))
+        self._ready(p, ('parts', 'materials', 'details', 'extras'))
+        if p.app['sounds'] and p.sounds_made() is False:
+            self.do_sounds()
         c = p.converted()
         if not c or not c['fresh']:
             self.do_convert()
@@ -168,6 +238,7 @@ class Job:
         (p.dir / 'work/result.json').unlink(missing_ok=True)
         self.carkit('pictures', 'Taking the dealer pictures (a few minutes)')
         self.carkit('package', 'Packing the mods')
+        self.packed()
         doc = p.car_toml()
         notes = []
         if p.app['made_here'] and doc.get('engine'):
@@ -183,6 +254,7 @@ class Job:
                 notes += [x.split(':', 1)[1].strip() for x in out if re.match(r'carkit curve: (NOTE|gt3|gt4|no gear|even at|still faster)', x)]
                 p.save()
                 self.carkit('package', 'Packing the mods again with the new engine')
+                self.packed()
         code, out = self.carkit('check', 'Checking both mods with the game tools', must=False)
         ok = any(x.strip() == 'carkit check: OK' for x in out)
         skipped = [x.split('carkit check: ', 1)[1] for x in out if x.startswith('carkit check: skipped')]
@@ -190,6 +262,64 @@ class Job:
             ok=ok, skipped=skipped, notes=notes, check=out[-60:],
             warnings=[x.strip() for x in out if re.search(r'\bwarn|\berror|not loaded|\bfail', x, re.I)][:20]), indent=1), encoding='utf-8')
         self.step = 'Finished'
+
+    def do_shots(self):
+        """Pictures from the games themselves, with a mods folder of their own: the person's games are left alone."""
+        p, s = self.project, settings.load()
+        missing = settings.problems(s)
+        todo = [(g, iso) for g, iso in (('gt3r', 'iso3'), ('gt4r', 'iso4')) if g not in missing and iso not in missing]
+        if not todo:
+            raise Failed('Choose the games and the discs in Settings first.')
+        if not p.zips():
+            raise Failed('Make the mods first.')
+        label, failed = p.doc['project']['label'], []
+        for game, iso in todo:
+            data = p.dir / 'work/shots' / game
+            shutil.rmtree(data, ignore_errors=True)
+            shutil.copytree(p.dir / game, data / 'mods')
+            (data / 'config.ini').write_text(f'[game]\ndisc = {s[iso]}\n', encoding='utf-8')
+            for i, (name, env, more) in enumerate(SHOTS[game]):
+                out = p.dir / 'previews' / f'{game}-{i + 1}-{name}.png'
+                out.unlink(missing_ok=True)
+                env = {**{k: v.replace('CAR', label) for k, v in env.items()}, f'{game.upper()}_DATA_DIR': str(data), 'SDL_AUDIODRIVER': 'dummy'}
+                _, told = self.run([*nice(), s[game], s[iso], '--screen', 'race', *more, '--shot', out], f'Taking {"GT3" if game == "gt3r" else "GT4"} picture {i + 1} of {len(SHOTS[game])}',
+                         must=False, env=env, seconds=120)
+                if any('Not opened:' in x for x in told):       # the picture would show the game asking for a disc
+                    out.unlink(missing_ok=True)
+                    raise Failed(f'{"GT3" if game == "gt3r" else "GT4"} did not open the disc chosen in Settings.'
+                                 + (' GT4 R-Spec needs a Spec II disc, GT4 Revisited the original.' if game == 'gt4r' else ''))
+                if not out.is_file():
+                    failed.append(out.stem)
+            shutil.rmtree(data, ignore_errors=True)
+        if failed:
+            raise Failed('These pictures were not made: ' + ', '.join(failed) + '. The messages say why.')
+
+    def do_upload(self):
+        p, q = self.project, self.args
+        m = {k: str(q.get(k) or '').strip() for k in ('name', 'slug', 'version', 'description', 'changes', 'licence')}
+        zips = {z.stem[-4:].lower(): z for z in p.zips()}
+        games = [g for g in ('gt3r', 'gt4r') if g in (q.get('games') or [])]
+        if not games or any(g not in zips for g in games):
+            raise Failed('Choose a finished mod to upload.')
+        if q.get('allowed') is not True:
+            raise Failed("Confirm first that you may share this car's model.")
+        known = p.pictures()
+        done = p._json('work/uploads.json') or {}
+        try:
+            site.check(m)
+            for g in games:
+                name = 'GT3' if g == 'gt3r' else 'GT4'
+                self.lines.append(f'== Uploading the {name} mod')
+
+                def told(share, name=name):
+                    self.step = f'Uploading the {name} mod: {share * 100:.0f} %' if share < 1 else f'The site is checking the {name} mod'
+                told(0)
+                pics = [known[x] for x in q.get('pictures', []) if x in known and (x.startswith(g) or x.startswith('dealer-' + g))]
+                done[g] = {**site.upload(g, zips[g], pics, m, told, lambda: self.stopped), 'version': m['version']}
+                self.lines.append(f'{name}: {done[g]["address"]} ({done[g]["state"]})')
+                (p.dir / 'work/uploads.json').write_text(json.dumps(done, indent=1), encoding='utf-8')
+        except site.SiteError as e:
+            raise Failed(str(e)) from e
 
     def _ready(self, p, steps, wheelbase=False):
         todo = p.todo()

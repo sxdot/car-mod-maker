@@ -1,19 +1,20 @@
 'use strict';
 const KEY = location.hash.slice(1), $ = id => document.getElementById(id);
-const STEPS = [['parts', 'Wheels'], ['materials', 'Materials'], ['details', 'Details'], ['lamps', 'Lamps'], ['finish', 'Finish']];
+const STEPS = [['parts', 'Wheels'], ['materials', 'Materials'], ['details', 'Details'], ['lamps', 'Lamps, exhaust'], ['extras', 'Sound, smoke'], ['finish', 'Finish']];
 const PARTS = [['body', 'Body', '#9aa5b1'], ['tyre', 'Tyre', '#2b2f36'], ['rim', 'Rim', '#e0a526'], ['wheel', 'Brakes, hubs', '#8a5bd1'], ['delete', 'Remove', '#cf3f35']];
 const ROLES = [['paint', 'Paint (dealer colours)', '#2f7fd6'], ['livery', 'Livery, decals', '#d667b5'], ['glass', 'Glass', '#62c3d9'], ['chrome', 'Chrome, metal', '#d0d5da'],
   ['head', 'Headlamp', '#ffe27a'], ['tail', 'Tail or brake lamp', '#e2382c'], ['drl', 'Running light', '#ffffff'], ['plain', 'Plain (trim, interior)', '#6b7480']];
 const LAMPS = [['head', 'Headlamp', '#ffd84d'], ['rear', 'Tail and brake lamp', '#ff2a1a'], ['tail', 'Tail lamp only', '#ff6a5a'], ['brake', 'Brake lamp only', '#b80f00'], ['drl', 'Running light', '#ffffff']];
 let S = null, P = null, step = 'parts', chosen = new Set(), chosenMaterial = null, onlyPart = false, hidden = new Set(), ownLook = false;
-let lampAt = -1, lampTool = null, shown = '', timer = null, jobLines = [], jobNext = 0;
+let pipeAt = -1, pipeTool = null, lampAt = -1, lampTool = null, shown = '', timer = null, jobLines = [], jobNext = 0;
 
 function el(tag, props = {}, ...kids) {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(props)) {
+    if (v === null || v === undefined) continue;
     if (k.startsWith('on')) e.addEventListener(k.slice(2), v);
     else if (k === 'class') e.className = v;
-    else if (k in e && k !== 'list') e[k] = v; else if (v !== null && v !== undefined) e.setAttribute(k, v);
+    else if (k in e && k !== 'list') e[k] = v; else e.setAttribute(k, v);
   }
   e.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
   return e;
@@ -55,14 +56,14 @@ function steps() {
   }) : []));
   if (P && P.imported) [...$('steps').children].forEach((b, i) => { const [k, name] = STEPS[i]; b.append(`${i + 1} ${name}`); if ((P.todo[k] || []).some(t => t[0])) b.append(el('span', {class: 'mark'}, ' •')); });
 }
-function go(k) { step = k; lampTool = null; ownLook = false; $('panel').scrollTop = 0; render(); }
+function go(k) { step = k; lampTool = pipeTool = null; ownLook = false; $('panel').scrollTop = 0; render(); }
 
 function render() {
   steps();
   const home = !P || !P.imported;
   document.body.classList.toggle('home', home);
   const top = $('panel').scrollTop;
-  fill($('panel'), home ? (P ? reading() : start()) : {parts: partsStep, materials: materialsStep, details: detailsStep, lamps: lampsStep, finish: finishStep}[step]());
+  fill($('panel'), home ? (P ? reading() : start()) : {parts: partsStep, materials: materialsStep, details: detailsStep, lamps: lampsStep, extras: extrasStep, finish: finishStep}[step]());
   $('panel').scrollTop = top;
   if (home) { shown = ''; Viewer.clear(); return; }
   stage();
@@ -96,7 +97,7 @@ function reading() {
 }
 
 // ------------------------------------------------------------------ long steps
-const run = guard(async kind => { await saving; const j = await call('start', {kind}); jobLines = []; jobNext = 0; showJob(j); watch(); });
+const run = guard(async (kind, args) => { await saving; const j = await call('start', {kind, args}); jobLines = []; jobNext = 0; showJob(j); watch(); });
 function watch() { clearTimeout(timer); timer = setTimeout(poll, 400); }
 async function poll() {
   let j;
@@ -123,7 +124,7 @@ const busy = () => !$('job').hidden && $('job').querySelector('progress');
 
 // ------------------------------------------------------------------ the 3D view of each step
 const stage = guard(async () => {
-  const c = P.converted, body = step === 'lamps' || step === 'finish';
+  const c = P.converted, body = step === 'lamps' || step === 'extras' || step === 'finish';
   const want = body ? (c ? 'body' : '') : 'view', id = want && want + P.dir + (body ? JSON.stringify(c.materials) + c.scale : '');
   tools();
   if (id !== shown) {
@@ -148,7 +149,7 @@ function restyle() {
     const d = {'-y': [0, 0, 1], '+y': [0, 0, -1], y: [0, 0, -1], '+x': [1, 0, 0], x: [1, 0, 0], '-x': [-1, 0, 0]}[P.doc.source.front], L = Math.abs(d[0]) * s.x + Math.abs(d[2]) * s.z;
     if (!b.isEmpty()) marks.push(Viewer.pointer([m.x + d[0] * L * 0.2, b.max.y + s.y * 0.12, m.z + d[2] * L * 0.2], d, L * 0.45, 0xff7a00));
   }
-  if (step === 'lamps' || step === 'finish') {
+  if (step === 'lamps' || step === 'extras' || step === 'finish') {
     const c = P.converted;
     if (c) for (const k of ['fl', 'fr', 'rl', 'rr']) marks.push(Viewer.tyre(c.hubs_gltf[k], c.tyre_radius_m[k], c.tyre_width_m[k]));
     if (step === 'lamps') P.lamps.forEach((l, i) => {
@@ -161,16 +162,17 @@ function restyle() {
       }
     });
   }
+  if (step === 'lamps') (P.exhausts || []).forEach((x, i) => marks.push(Viewer.ball(x.at, 0.03, 0x35c8ff, i !== pipeAt && pipeAt >= 0), Viewer.arrow(x.at, x.dir, 0.3, i === pipeAt ? 0xff7a00 : 0x35c8ff)));
   Viewer.marks(marks);
 }
 function tools() {
-  const views = step === 'lamps' || step === 'finish' || !P.doc.source.front ? 0 : {'-y': 0, '+y': Math.PI, y: Math.PI, '+x': Math.PI / 2, x: Math.PI / 2, '-x': -Math.PI / 2}[P.doc.source.front];
+  const views = step === 'lamps' || step === 'extras' || step === 'finish' || !P.doc.source.front ? 0 : {'-y': 0, '+y': Math.PI, y: Math.PI, '+x': Math.PI / 2, x: Math.PI / 2, '-x': -Math.PI / 2}[P.doc.source.front];
   fill($('stage-tools'), [button('Front', () => Viewer.look(views, 0.12)), button('Side', () => Viewer.look(views + Math.PI / 2, 0.12)), button('Back', () => Viewer.look(views + Math.PI, 0.12)), button('Fit', Viewer.fit),
     step === 'parts' || step === 'materials' ? button('Model\'s own look', e => { ownLook = !ownLook; e.target.classList.toggle('on', ownLook); restyle(); }, ownLook ? 'on' : '') : null,
     (step === 'parts' || step === 'materials') ? button('Hide selected', () => { selectedParts().forEach(n => hidden.add(n)); chosen.clear(); render(); }, '', {id: 'b-hide'}) : null,
     hidden.size ? button('Show hidden', () => { hidden.clear(); render(); }) : null]);
   $('hint').textContent = {parts: 'Click a part to choose it. Ctrl+click adds more. Drag to turn, right-drag to move, scroll to zoom.', materials: 'Click the car to choose a material.', details: '', finish: '',
-    lamps: lampTool ? 'Click the lamp on the car.' : 'Drag to turn, right-drag to move, scroll to zoom.'}[step];
+    lamps: pipeTool ? 'Click the end of the exhaust pipe.' : lampTool ? 'Click the lamp on the car.' : 'Drag to turn, right-drag to move, scroll to zoom.'}[step];
 }
 const selectedParts = () => step === 'materials' && !onlyPart ? (P.materials.find(m => m.name === chosenMaterial) || {parts: []}).parts : [...chosen];
 Viewer.onpick = (hit, more) => {
@@ -180,6 +182,7 @@ Viewer.onpick = (hit, more) => {
     if (hit) { if (more && chosen.has(hit.part)) chosen.delete(hit.part); else chosen.add(hit.part); }
     render(); scrollTo();
   } else if (step === 'materials') { chosenMaterial = hit ? hit.material : null; render(); scrollTo(); }
+  else if (step === 'lamps' && hit && pipeTool) placePipe(hit);
   else if (step === 'lamps' && hit && lampTool) placeLamp(hit);
 };
 const scrollTo = () => { const x = $('panel').querySelector('.item.on'); if (x) x.scrollIntoView({block: 'nearest'}); };
@@ -201,12 +204,26 @@ function partsStep() {
     el('h2', {}, 'Chosen parts are'),
     el('div', {class: 'row'}, PARTS.map(([k, name, c]) => el('button', {type: 'button', onclick: set(k)}, el('i', {class: 'dot', style: `background:${c};display:inline-block;margin-right:6px`}), name))),
     el('div', {class: 'row'}, button('Also choose the same part on the other wheels', alike, '', {disabled: !chosen.size})),
+    splitPart(),
     soft('Rim is the part that turns, spokes included. The front left one is used for all four. Use Remove for shadows, ground plates and stands.'),
     todo('parts'),
     el('h2', {}, `Wheel parts and removed parts (${wheels.length})`),
     partList(wheels, 'None yet.'),
     el('details', {open: P.parts.length < 30}, el('summary', {}, `Body parts (${P.parts.length - wheels.length})`), partList(P.parts.filter(p => p.role === 'body'), 'None.')),
     next('materials')];
+}
+/* A wheel that is one piece: cut it into tyre and rim, and let the cut be moved or taken back. */
+function splitPart() {
+  const cuts = P.app.splits || {}, whole = n => Object.keys(cuts).find(k => cuts[k].tyre.includes(n) || cuts[k].rim.includes(n));
+  const names = [...chosen], cut = [...new Set(names.map(whole).filter(Boolean))], fresh = names.filter(n => !whole(n));
+  if (!names.length) return soft('Is a wheel one piece, tyre and rim together? Click it to cut it in two.');
+  if (cut.length) {
+    const now = Math.round(100 * (cuts[cut[0]].cut || 0.69));
+    return el('div', {}, el('label', {class: 'f'}, cuts[cut[0]].cut ? `The tyre begins at ${now} % of the wheel` : 'Tyre and rim were loose pieces. Move this to cut at a place of your own',
+      el('input', {type: 'range', min: 45, max: 95, step: 1, value: now, disabled: busy(), onchange: e => run('split', {cuts: Object.fromEntries(cut.map(k => [k, +e.target.value / 100]))})})),
+      el('div', {class: 'row'}, button('Put them back together', () => { chosen.clear(); run('split', {undo: cut}); }, 'quiet', {disabled: busy()})));
+  }
+  return el('div', {class: 'row'}, button('Split tyre from rim', () => run('split', {cuts: Object.fromEntries(fresh.map(k => [k, null]))}), '', {disabled: busy()}), soft('For wheels that are one piece.'));
 }
 /* Long names often all begin alike: show only what tells them apart. */
 function shorten(names) {
@@ -289,6 +306,7 @@ function detailsStep() {
     el('div', {class: 'fields'}, field('Power, PS', 'engine.power_ps', {num: true}), field('at rpm', 'engine.power_rpm', {num: true}), field('Torque, Nm', 'engine.torque_nm', {num: true}), field('at rpm', 'engine.torque_rpm', {num: true}),
       field('Highest rpm', 'engine.redline_rpm', {num: true}), field('Breathing', 'engine.shape', {options: [['na', 'No turbo'], ['turbo', 'Turbo'], ['supercharged', 'Supercharger']], none: 'Not filled in'}),
       field('Top speed, km/h', 'reference.top_speed_kmh', {num: true})),
+    el('div', {class: 'row'}, button('Torque curve calculator…', () => curveDialog()), P.doc.engine && P.doc.engine.curve ? el('span', {class: 'good'}, 'Your own curve is used.') : null),
     el('h2', {}, 'Gears and tyres'),
     el('div', {class: 'fields'}, field('Driven wheels', 'drivetrain.drive', {options: [['FF', 'Front (FF)'], ['FR', 'Rear, engine in front (FR)'], ['MR', 'Rear, engine in the middle (MR)'], ['RR', 'Rear, engine behind (RR)'], ['AWD', 'All four (AWD)']]}), field('Final drive', 'drivetrain.final_drive', {num: true}),
       field('Gear ratios, first to last', 'drivetrain.gears', {hint: '3.46 2.12 1.44 1.13 0.91', full: true}), field('Front tyres', 'tires.front', {hint: '185/55R15'}), field('Rear tyres', 'tires.rear', {hint: '185/55R15'})),
@@ -339,17 +357,40 @@ function lampsStep() {
     el('p', {}, 'The lamps glow at night. Those found on the model are placed already: check them, and add the missing ones.'),
     ...sizes(), todo('lamps'),
     el('h2', {}, 'Add a lamp'),
-    el('div', {class: 'row'}, LAMPS.filter(x => ['head', 'rear', 'drl'].includes(x[0])).map(([k, name]) => button(name, () => { lampTool = lampTool === k ? null : k; lampAt = -1; render(); }, lampTool === k ? 'on' : ''))),
+    el('div', {class: 'row'}, LAMPS.filter(x => ['head', 'rear', 'drl'].includes(x[0])).map(([k, name]) => button(name, () => { lampTool = lampTool === k ? null : k; lampAt = pipeAt = -1; pipeTool = null; render(); }, lampTool === k ? 'on' : ''))),
     el('div', {class: 'row'}, button('Find the lamps again', () => { if (!P.lamps.length || confirm('This replaces the lamps in the list. Go on?')) { lampAt = -1; run('lamps'); } }, 'quiet')),
     lampTool ? el('p', {class: 'good'}, lampTool === 'move' ? 'Click the lamp\'s new place on the car.' : 'Click it on the car. The other side is added by itself.') : null,
     el('h2', {}, `Lamps (${P.lamps.length})`),
-    P.lamps.length ? el('div', {class: 'list'}, P.lamps.map((x, i) => el('button', {type: 'button', class: 'item' + (i === lampAt ? ' on' : ''), onclick: () => { lampAt = lampAt === i ? -1 : i; lampTool = null; render(); }},
+    P.lamps.length ? el('div', {class: 'list'}, P.lamps.map((x, i) => el('button', {type: 'button', class: 'item' + (i === lampAt ? ' on' : ''), onclick: () => { lampAt = lampAt === i ? -1 : i; lampTool = pipeTool = null; pipeAt = -1; render(); }},
       el('i', {class: 'dot', style: `background:${colourOf(LAMPS, x.kind)}`}), el('span', {class: 'name'}, LAMPS.find(k => k[0] === x.kind)[1] + (x.ring ? ', ring' : x.strip ? ', strip' : '')), el('span', {class: 'soft'}, x.at ? (Math.abs(x.at[0][0]) < 0.001 || x.mirror === false ? 'one' : 'both sides') : 'written by hand')))) : null,
     l && l.at ? el('div', {}, el('h2', {}, 'Chosen lamp'), el('div', {class: 'fields'},
       el('label', {class: 'f'}, 'Kind', pick(LAMPS, l.kind, v => { const {color, power, brake, ...rest} = l; save(P.lamps.map((x, i) => i === lampAt ? {...rest, kind: v} : x)); })),
       el('label', {class: 'f'}, `Size: ${scale}`, el('input', {type: 'range', min: 0.1, max: 2, step: 0.05, value: scale, onchange: e => { const {brake, ...rest} = l, k = +e.target.value; save(P.lamps.map((x, i) => i === lampAt ? {...rest, scale: Array.isArray(l.scale) ? [k, +(l.scale[1] * k / l.scale[0]).toFixed(3)] : k} : x)); }}))),
       el('div', {class: 'row'}, button('Move', () => { lampTool = 'move'; render(); }), button('Face straight', () => edit({faces: l.at[0][2] >= 0 ? [0, 0, 1] : [0, 0, -1]})), button('Delete', () => { const i = lampAt; lampAt = -1; save(P.lamps.filter((_, k) => k !== i)); }))) : null,
-    next('finish')].flat();
+    ...pipesPart(), next('extras')].flat();
+}
+const PIPE_WAYS = [['Straight back', [0, 0, -1]], ['Back and up', [0, 0.25, -0.97]], ['Out and back', [0.8, 0, -0.6]], ['Straight out', [1, 0, 0]]];
+const pipeTwin = i => { const a = P.exhausts[i]; return a && Math.abs(a.at[0]) > 0.001 ? P.exhausts.findIndex((b, k) => k !== i && Math.abs(a.at[0] + b.at[0]) < 0.002 && Math.abs(a.at[1] - b.at[1]) < 0.002 && Math.abs(a.at[2] - b.at[2]) < 0.002) : -1; };
+function pipesPart() {
+  const head = [el('h2', {}, `Exhaust pipes (${(P.exhausts || []).length})`), soft('GT4 Revisited 0.3.0 or newer and R-Spec show flames here on hard upshifts. GT3 has no setting for it.')];
+  if (!P.exhausts) return [...head, el('p', {class: 'warn'}, 'They are written by hand in car.toml in a way this app cannot show. They are kept as they are.')];
+  const x = P.exhausts[pipeAt], twin = x ? pipeTwin(pipeAt) : -1, tool = k => () => { pipeTool = pipeTool === k ? null : k; if (k !== 'move') pipeAt = -1; lampTool = null; lampAt = -1; render(); };
+  const aim = d => change({exhausts: P.exhausts.map((e, i) => i === pipeAt || i === twin ? {...e, dir: [d[0] * (Math.sign(e.at[0]) || 1), d[1], d[2]]} : e)});
+  return [...head,
+    el('div', {class: 'row'}, button('Add one pipe', tool('one'), pipeTool === 'one' ? 'on' : ''), button('Add a pair', tool('pair'), pipeTool === 'pair' ? 'on' : '')),
+    pipeTool ? el('p', {class: 'good'}, pipeTool === 'pair' ? 'Click the end of one pipe. The one on the other side is added by itself.' : 'Click the end of the pipe on the car.') : null,
+    P.exhausts.length ? el('div', {class: 'list'}, P.exhausts.map((e, i) => el('button', {type: 'button', class: 'item' + (i === pipeAt ? ' on' : ''), onclick: () => { pipeAt = pipeAt === i ? -1 : i; pipeTool = lampTool = null; lampAt = -1; render(); }},
+      el('i', {class: 'dot', style: 'background:#35c8ff'}), el('span', {class: 'name'}, `Pipe ${i + 1}`), el('span', {class: 'soft'}, Math.abs(e.at[0]) < 0.001 ? 'middle' : e.at[0] > 0 ? 'left' : 'right')))) : null,
+    x ? el('div', {}, el('h2', {}, twin >= 0 ? 'Chosen pipe and its pair' : 'Chosen pipe'), el('div', {class: 'row'}, PIPE_WAYS.map(([name, d]) => button(name, () => aim(d)))),
+      el('div', {class: 'row'}, button('Move', tool('move')), button('Delete', () => { const gone = [pipeAt, twin]; pipeAt = -1; change({exhausts: P.exhausts.filter((_, i) => !gone.includes(i))}); }))) : null];
+}
+function placePipe(hit) {
+  const hub = P.converted.hubs_gltf, rear = Math.min(hub.rl[2], hub.fl[2]), p = hit.at, mid = Math.abs(p[0]) < 0.02, side = Math.sign(p[0]) || 1;
+  const at = [mid ? 0 : p[0], p[1], p[2]], dir = p[2] > rear - 0.2 && !mid ? [0.8 * side, 0, -0.6] : [0, 0, -1];   // ahead of the rear axle it is a side pipe
+  const flip = e => ({at: [-e.at[0], e.at[1], e.at[2]], dir: [-e.dir[0], e.dir[1], e.dir[2]]}), list = P.exhausts.slice();
+  if (pipeTool === 'move') { const twin = pipeTwin(pipeAt), e = {at, dir: list[pipeAt].dir}; if (Math.sign(at[0]) * Math.sign(list[pipeAt].at[0]) < 0) e.dir = flip(e).dir; list[pipeAt] = e; if (twin >= 0) list[twin] = flip(e); }
+  else { if (list.length + (pipeTool === 'pair' && !mid ? 2 : 1) > 16) { pipeTool = null; render(); return; } list.push({at, dir}); pipeAt = list.length - 1; if (pipeTool === 'pair' && !mid) list.push(flip({at, dir})); }
+  pipeTool = null; change({exhausts: list});
 }
 function placeLamp(hit) {
   const p = hit.at, side = Math.abs(p[0]) < 0.04 ? 0 : Math.sign(p[0]), kind = lampTool === 'move' ? P.lamps[lampAt].kind : lampTool, ahead = kind === 'head' || (kind === 'drl' && p[2] > 0) ? 1 : -1;
@@ -360,7 +401,83 @@ function placeLamp(hit) {
   lampTool = null; change({lamps: list});
 }
 
-// ------------------------------------------------------------------ 5 finish
+// ------------------------------------------------------------------ 5 sound and smoke
+const AUDIO = ['.wav', '.flac', '.ogg', '.mp3'];
+const EFFECTS = [['turbo', 'Turbo whistle', 'a loop'], ['blow_off', 'Blow-off valve', 'played once'], ['gear_whine', 'Gear whine', 'a loop'], ['backfire', 'Backfire', 'played once']];
+const setSound = guard(async body => { await saving; P = await call('sounds', body); render(); });
+let soundFrom = '';
+function extrasStep() {
+  const s = P.app.sounds || {}, g = (P.doc.gt4r || {}), smoke = g.exhaust_smoke, made = P.sounds_made, base = f => f.split('/').pop();
+  const add = kind => browse({types: AUDIO, start: soundFrom, title: 'Choose loops', done: f => { soundFrom = f; setSound({kind, add: [f]}); }, many: fs => { soundFrom = fs[0]; setSound({kind, add: fs}); }});
+  const loops = (kind, name) => { const rows = s[kind] || [];
+    return [el('h3', {}, `${name} (${rows.length} loops)`),
+      rows.length ? el('div', {class: 'list'}, rows.map((r, i) => el('div', {class: 'item'}, el('span', {class: 'name', title: base(r.file)}, base(r.file)),
+        el('input', {type: 'number', class: 'revs', 'aria-label': 'Revs of ' + base(r.file), min: 200, max: 32000, value: r.rpm || '', placeholder: 'rpm', onchange: e => setSound({kind, rows: rows.map((x, k) => k === i ? {...x, rpm: +e.target.value || null} : x)})}),
+        button('Remove', () => setSound({kind, rows: rows.filter((_, k) => k !== i)}), 'quiet')))) : null,
+      el('div', {class: 'row'}, button('Add loops…', () => add(kind)), rows.length ? button('Remove all', () => setSound({kind, rows: []}), 'quiet') : null),
+      Array.isArray(made) && made.includes(kind) ? el('audio', {controls: true, preload: 'none', src: file('sound-' + kind)}) : null]; };
+  const haze = {color: 'black', amount: 1, idle: 0.08, size: 1, rpm: '', ...smoke}, puff = patch => change({smoke: {...haze, ...patch}});
+  const slide = (label, k, min, max, step) => el('label', {class: 'f'}, `${label}: ${haze[k]}`, el('input', {type: 'range', min, max, step, value: haze[k], onchange: e => puff({[k]: +e.target.value})}));
+  const named = {black: '#000000', gray: '#808080', white: '#ffffff'};
+  return [el('h1', {}, 'Sound and smoke'), el('p', {}, 'Both are optional. Without sounds of your own the car has its donor\'s.'), todo('extras'),
+    el('h2', {}, 'Engine sound'), soft('Short recordings, each held at steady revs. The game blends them as the revs rise. Put the revs at the end of the file\'s name (exhaust_03000.wav), or type them in. Five or more loops from idle to the highest revs sound best. Both games play these.'),
+    loops('engine', 'Engine'), loops('exhaust', 'Exhaust'),
+    s.engine || s.exhaust ? [el('label', {class: 'f'}, `Blend each loop's end into its start: ${s.fade ?? 40} ms (0 for loops that already repeat cleanly)`, el('input', {type: 'range', min: 0, max: 200, step: 5, value: s.fade ?? 40, onchange: e => setSound({fade: +e.target.value})})),
+      el('div', {class: 'row'}, button(made ? 'Made. Listen above' : 'Make them and listen', () => run('sounds'), made ? '' : 'main', {disabled: busy() || made !== false}))] : null,
+    el('h2', {}, 'Other sounds'), soft('Only GT4 R-Spec 1.2.0 or newer plays these. The whistle and the valve need a donor with a turbo. At most 20 seconds each.'),
+    el('div', {class: 'list'}, EFFECTS.map(([k, name, how]) => el('div', {class: 'item'}, el('span', {class: 'name'}, name, s[k] ? ': ' + base(s[k]) : ''), s[k] ? null : el('span', {class: 'soft'}, how),
+      s[k] ? button('Remove', () => setSound({kind: k}), 'quiet') : button('Choose…', () => browse({types: AUDIO, start: soundFrom, title: name, done: f => { soundFrom = f; setSound({kind: k, file: f}); }}))))),
+    soft('Only use recordings you may share.'),
+    el('h2', {}, 'Exhaust smoke'), soft('GT4 R-Spec only, in versions that know it. It comes out of the exhaust pipes you placed. It is only for show and does not change how the car drives.'),
+    el('label', {class: 'tick'}, el('input', {type: 'checkbox', checked: !!smoke, onchange: e => change({smoke: e.target.checked ? haze : null})}), ' This car smokes'),
+    smoke ? [el('div', {class: 'fields'}, el('label', {class: 'f'}, 'Colour', pick([['black', 'Black, like a diesel'], ['gray', 'Grey'], ['white', 'White'], ['own', 'Another colour']], named[haze.color] ? haze.color : 'own', v => puff({color: v === 'own' ? '#6b7f9e' : v}))),
+        named[haze.color] ? null : el('label', {class: 'f'}, 'Its colour', el('input', {type: 'color', value: haze.color, onchange: e => puff({color: e.target.value})})),
+        slide('How thick', 'amount', 0, 4, 0.1), slide('Off the throttle', 'idle', 0, 1, 0.02), slide('Size of the puffs', 'size', 0.25, 3, 0.05)),
+      el('label', {class: 'f'}, 'Percent of smoke at which revs, if you want your own rule', el('input', {value: haze.rpm, placeholder: '1400:0 1500:25 3000:80 3400:100', onchange: e => puff({rpm: e.target.value})}))] : null,
+    next('finish')].flat(3);
+}
+
+// ------------------------------------------------------------------ the torque curve calculator
+const curveDialog = guard(async (ask = {}) => {
+  await saving;
+  const e = P.doc.engine || {}, text = el('textarea', {rows: 3, placeholder: '1000:121 2000:136 3000:149 ...'}), unit = pick([['nm', 'Torque in Nm'], ['ps', 'Power in PS'], ['hp', 'Power in HP'], ['kw', 'Power in kW']], 'nm', () => {});
+  let c = null, wrong = '';
+  try { c = await call('curve', ask); text.value = c.text; } catch (x) { wrong = x.message; text.value = ask.text || ''; }
+  const peak = el('input', {type: 'number', min: 1, step: 'any', value: c ? c.torque[0] : ''});
+  const use = async t => { await change({set: {'engine.curve': t, ...(c && t && !e.redline_rpm ? {'engine.redline_rpm': c.points.at(-1)[0]} : {})}}); $('dialog').close(); };
+  dialog('Torque curve calculator', [
+    soft('Made from the engine figures in Details, or from a curve you type in, such as a dyno sheet. Drag the orange points to change it.'),
+    wrong ? el('p', {class: 'bad'}, wrong) : null,
+    c ? [curveChart(c), el('p', {}, `${c.power[0]} PS (${c.power[1]} HP) at ${c.power[2]} rpm, ${c.torque[0]} Nm at ${c.torque[1]} rpm`), c.notes.map(n => el('p', {class: 'warn'}, n)), c.problems.map(n => el('p', {class: 'bad'}, n))] : null,
+    el('div', {class: 'fields'}, el('label', {class: 'f full'}, 'The curve, as revs:value', text), el('label', {class: 'f'}, 'The values are', unit), el('label', {class: 'f'}, 'Bring the peak torque to, Nm', peak)),
+    el('div', {class: 'row'}, button('Work it out', () => curveDialog({text: text.value, unit: unit.value})), button('Scale to that peak', () => curveDialog({text: text.value, unit: unit.value, scale_nm: +peak.value}), '', {disabled: !c}), button('Make it from the figures', () => curveDialog({fresh: true}))),
+    c && c.gears.length ? el('table', {class: 'gears'}, el('tr', {}, ['Gear', 'Ratio', 'km/h at the highest rpm', c.speed ? `At ${c.speed} km/h` : ''].map(t => el('th', {}, t))),
+      c.gears.map((g, i) => el('tr', {}, [i + 1, g.ratio, g.top, g.rpm ? `${g.rpm} rpm, ${g.ps} PS` : c.speed ? 'past the highest rpm' : ''].map(t => el('td', {}, String(t)))))) : null,
+    el('div', {class: 'row'}, button('Use this curve', () => use(c.text), 'main', {disabled: !c || c.problems.length > 0}), e.curve ? button('Stop using my curve', () => use(null)) : null),
+    soft('Without a curve of your own the app makes this one from the figures. When the mods are made, the drag is set so that the car reaches its real top speed in GT3.')].flat(3));
+});
+function curveChart(c) {
+  const NS = 'http://www.w3.org/2000/svg', W = 640, H = 260, pad = 36, last = c.points.at(-1)[0], first = c.points[0][0];
+  const top = 1.12 * Math.max(...c.points.map(p => p[1])), high = 1.12 * Math.max(...c.points.map(p => p[2]));
+  const x = r => pad + (r - first) / (last - first) * (W - 2 * pad), y = v => H - 24 - v / top * (H - 40), yp = v => H - 24 - v / high * (H - 40);
+  const mk = (t, a, ...kids) => { const n = document.createElementNS(NS, t); for (const k in a) n.setAttribute(k, a[k]); n.append(...kids); return n; };
+  const svg = mk('svg', {viewBox: `0 0 ${W} ${H}`, class: 'curve', role: 'img', 'aria-label': 'Torque and power against revs'});
+  for (let r = Math.ceil(first / 1000) * 1000; r <= last; r += 1000) svg.append(mk('line', {x1: x(r), x2: x(r), y1: 10, y2: H - 24, class: 'grid'}), mk('text', {x: x(r), y: H - 8, 'text-anchor': 'middle'}, String(r)));
+  if (c.redline) svg.append(mk('line', {x1: x(c.redline), x2: x(c.redline), y1: 10, y2: H - 24, class: 'red'}));
+  const line = (f, i, cls) => mk('polyline', {points: c.points.map(p => `${x(p[0])},${f(p[i])}`).join(' '), class: cls});
+  const torque = line(y, 1, 'torque'); svg.append(line(yp, 2, 'power'), torque);
+  c.points.forEach((p, i) => {
+    const dot = mk('circle', {cx: x(p[0]), cy: y(p[1]), r: 6, class: 'point'}, mk('title', {}, `${p[0]} rpm: ${p[1]} Nm, ${p[2]} PS`));
+    let held = false;
+    dot.onpointerdown = e => { held = true; dot.setPointerCapture(e.pointerId); };
+    dot.onpointermove = e => { if (!held) return; const b = svg.getBoundingClientRect(); p[1] = Math.max(0, Math.round((H - 24 - (e.clientY - b.top) / b.height * H) / (H - 40) * top * 10) / 10); dot.setAttribute('cy', y(p[1])); torque.setAttribute('points', c.points.map(q => `${x(q[0])},${y(q[1])}`).join(' ')); };
+    dot.onpointerup = () => { if (held) { held = false; curveDialog({text: c.points.map(q => `${q[0]}:${q[1]}`).join(' ')}); } };
+    svg.append(dot);
+  });
+  return el('div', {}, svg, el('div', {class: 'key'}, el('span', {}, el('i', {class: 'dot', style: 'background:#ff9a3d'}), 'Torque'), el('span', {}, el('i', {class: 'dot', style: 'background:#5aa9f0'}), 'Power'), c.redline ? el('span', {}, el('i', {class: 'dot', style: 'background:#ff5c4d'}), 'Highest rpm') : null));
+}
+
+// ------------------------------------------------------------------ 6 finish
 function finishStep() {
   const all = STEPS.flatMap(([k]) => (P.todo[k] || []).map(t => [...t, k])), stop = all.filter(t => t[0]), r = P.result;
   return [
@@ -371,6 +488,10 @@ function finishStep() {
     soft('It takes the dealer pictures, packs both mods and checks them with the game tools. Allow about ten minutes on a slower computer.'),
     P.zips.length ? [el('h2', {}, 'Your mods'), el('div', {class: 'list'}, P.zips.map(z => el('div', {class: 'item'}, el('span', {class: 'name'}, z.name), el('span', {class: 'soft'}, mb(z.size))))),
       el('div', {class: 'row'}, button('Open their folder', guard(() => call('show', {what: 'dist'})))), soft('Add a ZIP in the game under Settings, Mods, or with GT Mod Manager. Then look at the car in the game, by day and at night, before you share it.')] : null,
+    P.zips.length ? [el('h2', {}, 'Pictures from the games'), soft('Starts each game for a moment, with only this car as a mod, by day and at night. Your own game folders are left alone.'),
+      el('div', {class: 'row'}, button(P.shots.length ? 'Take them again' : 'Take screenshots', () => run('shots'), '', {disabled: busy()}), button('Upload to gtmods.site…', uploadDialog, '', {disabled: busy()})),
+      P.shots.length ? el('div', {class: 'shots'}, P.shots.map(x => el('a', {href: file(x.name), target: '_blank'}, el('img', {src: file(x.name), alt: x.name})))) : null,
+      Object.values(P.uploads).map(u => el('p', {class: 'good'}, 'Uploaded: ', el('a', {href: u.address, target: '_blank', rel: 'noopener'}, u.address), u.state === 'approved' ? ' (published)' : ' (waiting for approval)'))] : null,
     r ? [el('h2', {}, 'Check'), r.ok ? el('p', {class: 'good'}, 'Both game tools accept the mods.') : r.skipped.length ? el('p', {class: 'warn'}, 'Not every mod could be checked: ' + r.skipped.join('; ') + '. Set the missing tool or disc in Settings.') : el('p', {class: 'bad'}, 'The game tools found something. Read it below.'),
       r.notes.length ? el('ul', {class: 'todo'}, r.notes.map(n => el('li', {class: 'warn'}, n))) : null, r.warnings.length && !r.ok ? el('ul', {class: 'todo'}, r.warnings.map(n => el('li', {class: 'warn'}, n))) : null,
       el('details', {}, el('summary', {}, 'The tools\' full answer'), el('pre', {}, r.check.join('\n')))] : null,
@@ -379,7 +500,41 @@ function finishStep() {
 
 // ------------------------------------------------------------------ dialogs
 function dialog(title, kids) { fill($('dialog'), [el('div', {class: 'row', style: 'margin-top:0'}, el('h1', {class: 'wide'}, title), button('Close', () => $('dialog').close())), kids]); if (!$('dialog').open) $('dialog').showModal(); }
-async function browse({types, start: from, title, done, back}) {
+const uploadDialog = guard(async () => {
+  await saving; dialog('Upload to gtmods.site', soft('Asking the site who is signed in…'));
+  const {user} = await call('account');
+  if (!user) {
+    const name = el('input', {autocomplete: 'username'}), word = el('input', {type: 'password', autocomplete: 'current-password'});
+    const sign = guard(async () => { const password = word.value; word.value = ''; await call('account', {name: name.value, password}); uploadDialog(); });
+    word.onkeydown = e => { if (e.key === 'Enter') sign(); };
+    return dialog('Sign in to gtmods.site', [el('p', {}, 'Mods are uploaded with your own account on the site.'), el('label', {class: 'f'}, 'User name or email', name), el('label', {class: 'f'}, 'Password', word),
+      el('div', {class: 'row'}, button('Sign in', sign, 'main')), soft('The password goes to the site only and is not kept. This computer keeps you signed in until you sign out.')]);
+  }
+  const c = P.app.credits || {}, game = z => z.name.slice(-8, -4).toLowerCase(), field = (value, more = {}) => el('input', {value, ...more});
+  const name = field(P.doc.project.title), slug = field(P.doc.project.title.toLowerCase().normalize('NFD').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '')), version = field(P.doc.credits.version || '1.0'), licence = field(c.licence || '', {maxlength: 160});
+  const about = el('textarea', {rows: 6}), changes = el('textarea', {rows: 2}), allowed = el('input', {type: 'checkbox'});
+  about.value = [P.doc.project.title + '.', c.author ? `3D model by ${c.author}${c.url ? ' (' + c.url + ')' : ''}${c.licence ? ', ' + c.licence : ''}.` : '', c.converter ? `Converted by ${c.converter}.` : ''].filter(Boolean).join('\n');
+  const games = P.zips.map(z => [game(z), el('input', {type: 'checkbox', checked: true}), z]);
+  const pics = [...P.shots.map(x => x.name), ...games.map(([g]) => `dealer-${g}.png`)].map((n, i) => [n, el('input', {type: 'checkbox', checked: n.startsWith('dealer') || !n.includes('rear')})]);
+  const send = guard(async () => {
+    const chosenGames = games.filter(g => g[1].checked).map(g => g[0]);
+    if (!chosenGames.length) return toast('Choose at least one mod.');
+    if (!allowed.checked) return toast("Confirm first that you may share this car's model.");
+    if (chosenGames.some(g => pics.filter(([n, b]) => b.checked && n.includes(g)).length > 5)) return toast('The site takes at most five pictures for each mod.');
+    $('dialog').close();
+    run('upload', {games: chosenGames, name: name.value, slug: slug.value, version: version.value, licence: licence.value, description: about.value, changes: changes.value, allowed: true, pictures: pics.filter(p => p[1].checked).map(p => p[0])});
+  });
+  dialog('Upload to gtmods.site', [el('div', {class: 'row'}, el('span', {class: 'wide'}, 'Signed in as ', el('b', {}, user)), button('Sign out', guard(async () => { await call('account', {leave: true}); uploadDialog(); }), 'quiet')),
+    P.result && !P.result.ok ? el('p', {class: 'warn'}, 'The game tools did not accept both mods. Look at the check first.') : null,
+    games.map(([, box, z]) => el('label', {class: 'tick'}, box, ` ${z.name} (${mb(z.size)})`)),
+    el('div', {class: 'fields'}, el('label', {class: 'f full'}, 'Name', name), el('label', {class: 'f'}, 'Page address', slug), el('label', {class: 'f'}, 'Version', version), el('label', {class: 'f full'}, 'Licence', licence),
+      el('label', {class: 'f full'}, 'Description', about), el('label', {class: 'f full'}, 'What changed, for a new version', changes)),
+    soft('If you already have this car on the site, it gets a new version. Its name and description there stay as they are.'),
+    el('div', {class: 'shots'}, pics.map(([n, box]) => el('label', {}, el('img', {src: file(n), alt: n}), box, ' ' + n.replace('.png', '')))),
+    el('label', {class: 'tick'}, allowed, " I may share this car's model: I made it, its licence allows it, or its maker agreed."),
+    el('div', {class: 'row'}, button('Upload', send, 'main')), soft('The mod becomes public on gtmods.site, at once or after a moderator has looked at it.')]);
+});
+async function browse({types, start: from, title, done, back, many}) {
   const leave = () => back ? back() : $('dialog').close();
   const load = guard(async path => {
     const d = await call('browse', {path, types}), full = n => d.path.endsWith(d.sep) ? d.path + n : d.path + d.sep + n, take = p => { leave(); done(p); };
@@ -387,14 +542,15 @@ async function browse({types, start: from, title, done, back}) {
     dialog(title, [el('div', {class: 'row'}, button('Up', () => load(d.parent), '', {disabled: !d.parent}), button('Home', () => load(d.home)), d.drives.map(x => button(x, () => load(x))), el('div', {class: 'wide'}, where)),
       el('div', {class: 'list', style: 'max-height:56vh'}, d.rows.length ? d.rows.map(r => el('button', {type: 'button', class: 'item', onclick: () => r.dir ? (types === 'dir' && r.project ? take(full(r.name)) : load(full(r.name))) : take(full(r.name))},
         el('span', {class: 'name'}, r.name + (r.dir ? d.sep : '')), el('span', {class: 'soft'}, r.dir ? (r.project ? 'car project' : '') : mb(r.size)))) : el('div', {class: 'item'}, 'Nothing to choose here.')),
-      types === 'dir' ? el('div', {class: 'row'}, button('Use this folder', () => take(d.path), 'main')) : null].filter(Boolean));
+      types === 'dir' ? el('div', {class: 'row'}, button('Use this folder', () => take(d.path), 'main')) : null,
+      many && d.rows.some(r => !r.dir) ? el('div', {class: 'row'}, button(`Add all ${d.rows.filter(r => !r.dir).length} sounds in this folder`, () => { leave(); many(d.rows.filter(r => !r.dir).map(r => full(r.name))); }, 'main')) : null].filter(Boolean));
   });
   load(from || '');
 }
 const settingsDialog = guard(async () => {
   S = {...S, ...(await call('settings'))};
   const rows = [['blender', 'Blender\'s program file', null], ['gt3tool', 'gt3tool, from GT3 Revisited\'s bin folder', null], ['gt4tool', 'gt4tool, from GT4 Revisited\'s bin folder', null],
-    ['iso3', 'Gran Turismo 3 disc image', ['.iso', '.chd', '.bin']], ['iso4', 'Gran Turismo 4 disc image', ['.iso', '.chd', '.bin']], ['projects', 'Folder for new cars', 'dir']];
+    ['gt3r', 'GT3 Revisited itself, for screenshots', null], ['gt4r', 'GT4 Revisited itself, for screenshots', null], ['iso3', 'Gran Turismo 3 disc image', ['.iso', '.chd', '.bin']], ['iso4', 'Gran Turismo 4 disc image', ['.iso', '.chd', '.bin']], ['projects', 'Folder for new cars', 'dir']];
   const save = async (k, v) => { try { S = {...S, ...(await call('settings', {[k]: v}))}; settingsDialog(); if (!P) render(); } catch (e) { toast(e.message); } };
   dialog('Settings', [...rows.map(([k, name, types]) => el('div', {style: 'margin:12px 0'}, el('label', {class: 'f'}, name, el('input', {value: S.settings[k], onchange: e => save(k, e.target.value.trim())})),
     el('div', {class: 'row', style: 'margin:4px 0'}, button('Browse…', () => browse({types, start: S.settings[k], title: name, back: settingsDialog, done: v => save(k, v)})), S.problems[k] ? el('span', {class: k === 'blender' ? 'bad' : 'warn'}, S.problems[k]) : k === 'projects' ? null : el('span', {class: 'good'}, 'Found')))),

@@ -5,7 +5,7 @@ import shutil
 import sys
 from pathlib import Path
 
-DEFAULTS = {'blender': '', 'gt3tool': '', 'gt4tool': '', 'iso3': '', 'iso4': '', 'author': '', 'projects': '', 'recent': []}
+DEFAULTS = {'blender': '', 'gt3tool': '', 'gt4tool': '', 'gt3r': '', 'gt4r': '', 'iso3': '', 'iso4': '', 'author': '', 'projects': '', 'recent': []}
 
 
 def folder():
@@ -26,6 +26,9 @@ def load():
         s['projects'] = str(Path.home() / 'CarMods')
     for tool in ('gt3tool', 'gt4tool'):
         s[tool] = s[tool] or shutil.which(tool) or ''
+    for game, tool in (('gt3r', 'gt3tool'), ('gt4r', 'gt4tool')):       # the games lie beside their tools
+        beside = Path(s[tool]).with_name(game + ('.exe' if os.name == 'nt' else '')) if s[tool] else None
+        s[game] = s[game] or (str(beside) if beside and beside.is_file() else '') or shutil.which(game) or ''
     s['blender'] = s['blender'] or find_blender()
     return s
 
@@ -63,6 +66,9 @@ def problems(s):
                       ('iso3', 'your Gran Turismo 3 disc image'), ('iso4', 'your Gran Turismo 4 disc image')):
         if not s[key] or not Path(s[key]).is_file():
             out[key] = f'Choose {what}.'
+    for key, what in (('gt3r', 'GT3 Revisited'), ('gt4r', 'GT4 Revisited')):
+        if not s[key] or not Path(s[key]).is_file():
+            out[key] = f"Choose {what}'s own program. Only the in-game screenshots need it."
     return out
 
 

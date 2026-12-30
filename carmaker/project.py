@@ -13,6 +13,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
+from . import sounds as snd
 from . import guess, tomlw
 
 MODELS = ('.glb', '.gltf', '.fbx', '.obj', '.dae', '.kn5', '.blend')
@@ -146,7 +147,7 @@ class Project:
             raise ProjectError(f'car.toml has a mistake in it: {e}') from e
         self.app = {'made_here': False, 'parts': {}, 'parts_changed': False, 'materials': {}, 'only_part': {}, 'lamps': None,
                     'base_materials': self.doc.get('materials', []), 'credits': None, 'kind': None, 'dealer': 'auto', 'curve_here': False,
-                    'converted_with': None}
+                    'converted_with': None, 'splits': {}, 'sounds': {}}
         fresh = copy.deepcopy(self.app)
         f = self.dir / 'carmaker.json'
         if f.is_file():
@@ -159,7 +160,7 @@ class Project:
                 self.doc = doc           # with what car.toml has no place for, such as half-filled engine figures
             else:
                 # car.toml was edited outside the app: that is the newer work, so it is kept as it stands from here on
-                self.app = {**fresh, 'converted_with': self.app['converted_with']}
+                self.app = {**fresh, **{k: self.app[k] for k in ('converted_with', 'splits', 'sounds')}}
         for s in ('project', 'source', 'car', 'body', 'maker', 'credits'):
             self.doc.setdefault(s, {})
         missing = [k for k in ('mod', 'label', 'model', 'title') if not self.doc['project'].get(k)]
@@ -219,8 +220,10 @@ class Project:
         objects, mats = self.inspection['objects'], self.inspection['materials']
         if not self.app['made_here']:
             self.app['parts'] = {o['name']: self._part_from_rules(o['name']) for o in objects}
+            self._split_roles()
             return self.save()
         self.app['parts'] = guess.part_roles(objects)
+        self._split_roles()
         self.app['materials'] = {m: {'role': r} for m, r in guess.material_roles(mats).items()}
         for m, pick in self.app['materials'].items():       # rims are metal unless their material says something else
             if pick['role'] == 'plain' and {self.app['parts'][o['name']] for o in objects if m in o['mats']} == {'rim'}:
@@ -237,6 +240,67 @@ class Project:
             c['licence'] = c['licence'] or re.sub(r'\s*\(http.*', '', str(extras.get('license', '')))
             c['url'] = c['url'] or str(extras.get('source', ''))
         self.save()
+
+    # ------------------------------------------------------------------ wheels cut into tyre and rim
+    def _split_roles(self):
+        for row in self.app['splits'].values():
+            self.app['parts'].update({n: kind for kind in ('tyre', 'rim') for n in row[kind] if n in self.app['parts']})
+
+    def whole(self, part):
+        """The uncut part that this piece was cut from, or the part itself."""
+        return next((k for k, row in self.app['splits'].items() if part in row['tyre'] + row['rim']), part)
+
+    def plan_splits(self, cuts, undo=(), fresh=False):
+        """Write what Blender has to cut. fresh: the model was just read again, so nothing is cut in it yet."""
+        want = {k: row['asked'] for k, row in self.app['splits'].items()}
+        known = {o['name'] for o in (self.inspection or {}).get('objects', [])}
+        for part, cut in cuts.items():
+            if part not in known and part not in self.app['splits']:
+                raise ProjectError('That part is not on the car.')
+            if cut is not None and not (isinstance(cut, (int, float)) and 0.3 <= cut <= 0.97):
+                raise ProjectError('The tyre must begin between 30 and 97 % of the wheel.')
+            want[self.whole(part)] = cut
+        for part in undo:
+            want.pop(self.whole(part), None)
+        f = self.dir / 'work/splits.json'
+        if not want and not self.app['splits']:
+            f.unlink(missing_ok=True)
+            return
+        side = 0 if 'y' in (self.doc['source'].get('front') or '-y') else 1
+        f.write_text(json.dumps(dict(side=side, want=want, made={} if fresh else self.app['splits'])), encoding='utf-8')
+
+    def take_splits(self):
+        """Take over what Blender has cut. Gives the parts that could not be cut."""
+        job = self._json('work/splits.json')
+        if job is None:
+            return []
+        old = self.app['splits']
+        self.app['splits'] = {k: {**row, 'asked': job['want'][k], 'role': old.get(k, {}).get('role') or self.app['parts'].get(k, 'wheel')} for k, row in job['made'].items()}
+        return job.get('failed', [])
+
+    def after_split(self):
+        before, old = dict(self.app['parts']), dict(self.app['splits'])
+        failed = self.take_splits()
+        self.inspection = self._json('work/inspection.json')
+        self.app['parts'] = {o['name']: before.get(o['name']) or old.get(o['name'], {}).get('role') or 'body' for o in self.inspection['objects']}
+        self._split_roles()
+        self.app['only_part'] = {k: v for k, v in self.app['only_part'].items() if k in self.app['parts']}
+        self.app['parts_changed'] = True
+        self.save()
+        return failed
+
+    def zips(self):
+        return sorted((self.dir / 'dist').glob('*.zip')) if (self.dir / 'dist').is_dir() else []
+
+    def pictures(self):
+        """{name: file} of all pictures that can go on the car's page."""
+        label = self.doc['project']['label']
+        dealer = {f'dealer-{g}.png': self.dir / 'work/pictures' / g / f'{label}.png' for g in ('gt3r', 'gt4r')}
+        return {**{x['name']: self.dir / 'previews' / x['name'] for x in self.shots()}, **{k: f for k, f in dealer.items() if f.is_file()}}
+
+    def shots(self):
+        d = self.dir / 'previews'
+        return [dict(name=f.name, at=int(f.stat().st_mtime)) for f in sorted(d.glob('gt[34]r-*.png'))] if d.is_dir() else []
 
     def _part_from_rules(self, name):
         parts = self.doc['source'].get('parts', {})
@@ -327,7 +391,8 @@ class Project:
             self._measures(d)
         # the engine: with every figure given carkit makes the torque curve, otherwise the donor's engine stays
         engine = d.get('engine', {})
-        if self.app['made_here'] and not all(engine.get(k) for k in ENGINE):
+        whole = engine.get('redline_rpm') and (engine.get('curve') or all(engine.get(k) for k in ENGINE))
+        if self.app['made_here'] and not whole:
             d.pop('engine', None)
             if self.app['curve_here']:
                 for k in ('curve', 'max_rpm', 'idle_rpm'):
@@ -338,7 +403,71 @@ class Project:
             # carkit fits the top speed on the packed car and can only set what has a section there: without this one it
             # would fit the drag to the donor's engine
             d.setdefault('powertrain', {})['max_rpm'] = round(engine['redline_rpm'])
+            if not engine.get('curve'):
+                from . import curves
+                made = curves.written(engine)
+                if made:
+                    engine['curve'] = made
+        snd.sections(d, self.app['sounds'], d['project']['label'])
         return {k: v for k, v in d.items() if v != {}}
+
+    # ------------------------------------------------------------------ the car's own sounds
+    def change_sounds(self, q):
+        s = copy.deepcopy(self.app['sounds'])
+        kind = q.get('kind')
+        if kind in snd.LOOPS:
+            rows = s.setdefault(kind, [])
+            for f in q.get('add', []):
+                rows.append({'file': self._bring_sound(f, kind), 'rpm': snd.revs(f)})
+            if 'rows' in q:
+                known = {r['file'] for r in rows}
+                rows[:] = [{'file': r['file'], 'rpm': int(r['rpm']) if r.get('rpm') else None} for r in q['rows'] if r.get('file') in known]
+            if len(rows) > 64:
+                raise ProjectError('A sound takes at most 64 loops.')
+            if any(r['rpm'] is not None and not 200 <= r['rpm'] <= 32000 for r in rows):
+                raise ProjectError('The revs of a loop must lie between 200 and 32000.')
+            rows.sort(key=lambda r: r['rpm'] or 0)
+            if not rows:
+                del s[kind]
+        elif kind in snd.EFFECTS:
+            s.pop(kind, None)
+            if q.get('file'):
+                s[kind] = self._bring_sound(q['file'], kind)
+        if 'fade' in q:
+            s['fade'] = min(500, max(0, int(q['fade'])))
+        self.app['sounds'] = s
+        self.save()
+
+    def _bring_sound(self, f, kind):
+        f = Path(f).expanduser()
+        if not f.is_file() or f.suffix.lower() not in snd.AUDIO:
+            raise ProjectError(f'{f.name} is not a sound file: use WAV, FLAC, Ogg or MP3.')
+        if kind in snd.EFFECTS and (f.stat().st_size > 8 << 20 or f.suffix.lower() in ('.aif', '.aiff')):
+            raise ProjectError('This sound must be WAV, FLAC, Ogg or MP3, at most 8 MB and 20 seconds.')
+        to = self.dir / 'sounds' / kind / (slug(f.stem, 60) + f.suffix.lower())
+        if to.resolve() != f.resolve():
+            n = 2
+            while to.exists() and to.read_bytes() != f.read_bytes():
+                to = to.with_name(f'{slug(f.stem, 56)}_{n}{f.suffix.lower()}'); n += 1
+            to.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(f, to)
+        return to.relative_to(self.dir).as_posix()
+
+    def sound_problem(self):
+        for kind, name in snd.LOOPS.items():
+            revs = [r['rpm'] for r in self.app['sounds'].get(kind, [])]
+            if None in revs:
+                return f'{name} sound: fill in the revs of every loop.'
+            if len(set(revs)) < len(revs):
+                return f'{name} sound: two loops have the same revs.'
+        return None
+
+    def sounds_made(self):
+        s = self.app['sounds']
+        d = self.dir / 'work/sounds'
+        try:
+            return (d / 'key').read_text() == snd.key(s, self.dir) and [k for k in snd.LOOPS if s.get(k)]
+        except OSError:
+            return False
 
     def _measures(self, d):
         """The converted body's own measures, for those not filled in: they fit it better than the donor's."""
@@ -427,6 +556,18 @@ class Project:
                     self.app[key][name] = {k: pick[k] for k in ('role', 'alpha', 'color', 'flat') if pick.get(k) not in (None, '')}
         if 'lamps' in body:
             self.app['lamps'] = [clean_lamp(x) for x in body['lamps']]
+        if 'exhausts' in body:
+            text, model = exhausts_to_text(body['exhausts']), self.doc.setdefault('gt4r', {}).setdefault('model', {})
+            model['exhaust'] = text
+            if not text:
+                del model['exhaust']
+                if not model:
+                    del self.doc['gt4r']['model']
+        if 'smoke' in body:
+            g = self.doc.setdefault('gt4r', {})
+            g.pop('exhaust_smoke', None)
+            if body['smoke'] is not None:
+                g['exhaust_smoke'] = clean_smoke(body['smoke'])
         if 'credits' in body and self.app['credits'] is not None:
             self.app['credits'].update({k: str(v)[:300] for k, v in body['credits'].items() if k in ('converter', 'author', 'licence', 'url')})
         if body.get('kind') in KINDS:
@@ -439,7 +580,8 @@ class Project:
     def shape_key(self):
         """Changes when the body must be converted again: anything carkit's prepare reads."""
         d = self.car_toml()
-        return json.dumps([d['source'], d.get('materials'), d.get('night')], sort_keys=True)
+        cuts = {k: row['cut'] for k, row in self.app['splits'].items()}
+        return json.dumps([d['source'], d.get('materials'), d.get('night')] + ([cuts] if cuts else []), sort_keys=True)
 
     def hubs(self):
         """The four wheel quarters of the marked tyres (as carkit finds them): how many have a tyre, and the model's own wheelbase."""
@@ -460,7 +602,7 @@ class Project:
 
     def todo(self):
         """What still stands in the way, step by step: {step: [(must, text)]}."""
-        out = {'parts': [], 'materials': [], 'details': [], 'lamps': [], 'finish': []}
+        out = {'parts': [], 'materials': [], 'details': [], 'lamps': [], 'extras': [], 'finish': []}
         src = self.doc['source']
         if self.inspection:
             roles = set(self.app['parts'].values())
@@ -484,11 +626,24 @@ class Project:
         if self.app['made_here'] and not self.doc['maker'].get('name'):
             out['details'].append((True, "Fill in the car's maker."))
         given = [k for k in ENGINE if self.doc.get('engine', {}).get(k)]
-        if given and len(given) < len(ENGINE):
+        if self.doc.get('engine', {}).get('curve') and not self.doc['engine'].get('redline_rpm'):
+            out['details'].append((False, "Fill in the engine's highest rpm, or its torque curve is not used."))
+        elif given and len(given) < len(ENGINE) and not self.doc['engine'].get('curve'):
             out['details'].append((False, "Some engine figures are missing, so the donor's engine is used until all five are filled in."))
         if not self.lamp_list():
             out['lamps'].append((False, "No lamps yet. The donor's lamps are used, which will not line up with this body."))
+        smoke = self.doc.get('gt4r', {}).get('exhaust_smoke')
+        if self.sound_problem():
+            out['extras'].append((True, self.sound_problem()))
+        if smoke is not None and self.exhausts() == []:
+            out['extras'].append((False, 'The smoke comes out of the exhaust pipes: place them on the car in the step before.'))
+        if self.exhausts() == []:
+            out['lamps'].append((False, 'No exhaust pipes placed yet. Without them GT4 shows no flames at the right place.'))
         return out
+
+    def exhausts(self):
+        """GT4's exhaust ends: [{at, dir}], or None when they are written in a way the app does not know."""
+        return exhausts_from_text(self.doc.get('gt4r', {}).get('model', {}).get('exhaust', ''))
 
     def converted(self):
         c = self._json('work/conversion.json')
@@ -497,12 +652,12 @@ class Project:
         return c
 
     def view(self):
-        zips = sorted((self.dir / 'dist').glob('*.zip')) if (self.dir / 'dist').is_dir() else []
+        zips = self.zips()
         return dict(dir=str(self.dir), doc=self.doc, app={k: v for k, v in self.app.items() if k not in ('converted_with', 'base_materials')},
                     parts=[dict(name=o['name'], role=self.app['parts'].get(o['name'], 'body'), faces=o['faces'], mats=o['mats'])
                            for o in (self.inspection or {}).get('objects', [])],
-                    materials=self.materials(), lamps=self.lamp_list(), hubs=self.hubs(), todo=self.todo(), converted=self.converted(),
-                    imported=(self.dir / 'work/view.glb').is_file() and bool(self.inspection),
+                    materials=self.materials(), lamps=self.lamp_list(), exhausts=self.exhausts(), hubs=self.hubs(), todo=self.todo(), converted=self.converted(),
+                    shots=self.shots(), sounds_made=self.sounds_made(), uploads=self._json('work/uploads.json') or {}, imported=(self.dir / 'work/view.glb').is_file() and bool(self.inspection),
                     sheet=(self.dir / 'work/pictures/sheet.png').is_file(), result=self._json('work/result.json'),
                     zips=[dict(name=z.name, size=z.stat().st_size) for z in zips])
 
@@ -540,6 +695,52 @@ def clean_lamp(x):
         out['at'] = [[round(float(v), 4) for v in p] for p in points]
         out = {**LOOKS[out['kind']], **out}
     return out
+
+
+def clean_smoke(s):
+    """GT4 R-Spec's [exhaust_smoke], kept inside what the game reads."""
+    color = str(s.get('color') or 'black')
+    if color not in ('black', 'gray', 'white') and not re.fullmatch(r'#[0-9a-fA-F]{6}', color):
+        raise ProjectError('The smoke needs a colour.')
+    out = {'color': color}
+    for k, lo, hi, usual in (('amount', 0, 4, 1.0), ('idle', 0, 1, 0.08), ('size', 0.25, 3, 1.0)):
+        v = s.get(k, usual)
+        if not isinstance(v, (int, float)) or not math.isfinite(v):
+            raise ProjectError('The smoke has a number missing.')
+        out[k] = round(min(hi, max(lo, v)), 3)
+    text = one_line(str(s.get('rpm') or ''))
+    if text:
+        pts = re.findall(r'(\d+)\s*:\s*(\d+(?:\.\d+)?)', text)
+        if not pts or len(pts) > 24 or re.sub(r'(\d+)\s*:\s*(\d+(?:\.\d+)?)', '', text).strip(' ,') or any(float(b) > 100 for _, b in pts):
+            raise ProjectError('Write the revs like this: 1400:0 1500:25 3000:80 (at most 24, up to 100 percent).')
+        out['rpm'] = ' '.join(f'{a}:{b}' for a, b in sorted(pts, key=lambda x: int(x[0])))
+    return out
+
+
+def exhausts_from_text(text):
+    out = []
+    for part in filter(str.strip, str(text).split(',')):
+        try:
+            v = [float(x) for x in part.split()]
+        except ValueError:
+            return None
+        if len(v) not in (3, 6) or not all(map(math.isfinite, v)):
+            return None
+        out.append({'at': v[:3], 'dir': v[3:] or [0.0, 0.0, -1.0]})
+    return out
+
+
+def exhausts_to_text(pipes):
+    if not isinstance(pipes, list) or len(pipes) > 16:
+        raise ProjectError('GT4 takes at most 16 exhaust pipes.')
+    lines = []
+    for p in pipes:
+        v = [*p.get('at', []), *p.get('dir', [])] if isinstance(p, dict) else []
+        if len(v) != 6 or not all(isinstance(x, (int, float)) and math.isfinite(x) for x in v) or not any(v[3:]):
+            raise ProjectError('An exhaust pipe has no proper place or direction.')
+        n = math.hypot(*v[3:])
+        lines.append(' '.join(f'{x + 0:.3f}' for x in [*v[:3], *(x / n for x in v[3:])]))
+    return ', '.join(lines)
 
 
 def lamps_from_toml(lamps):

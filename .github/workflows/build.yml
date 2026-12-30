@@ -1,6 +1,7 @@
 name: Build
 on:
   push:
+    branches: ['**']
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,7 +10,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-22.04, windows-latest]
+        include:
+          - {os: ubuntu-22.04, name: linux-x86_64}
+          - {os: windows-latest, name: windows-x64}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -17,13 +20,31 @@ jobs:
         with:
           python-version: '3.12'
           cache: pip
+          cache-dependency-path: |
+            requirements.txt
+            .github/workflows/build.yml
+      - name: PyInstaller's cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/pyinstaller
+            ~/AppData/Local/pyinstaller
+          key: pyinstaller-${{ matrix.os }}-${{ hashFiles('requirements.txt', 'packaging/car-mod-maker.spec') }}
+          restore-keys: pyinstaller-${{ matrix.os }}-
       - run: pip install -r requirements.txt pyinstaller
       - run: python -m unittest discover -s tests
       - run: python -m PyInstaller --noconfirm packaging/car-mod-maker.spec
-      - name: The packaged app can run carkit
-        shell: bash
-        run: ./dist/car-mod-maker/car-mod-maker --carkit --help
+      - name: Try the packaged app
+        run: python tests/packaged.py dist/car-mod-maker/car-mod-maker
+      - name: Pack for Linux (keeps the program startable)
+        if: runner.os == 'Linux'
+        run: mkdir out && tar -C dist -czf out/car-mod-maker-${{ matrix.name }}.tar.gz car-mod-maker
+      - name: Pack for Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: New-Item -ItemType Directory out | Out-Null; Compress-Archive dist/car-mod-maker out/car-mod-maker-${{ matrix.name }}.zip
       - uses: actions/upload-artifact@v4
         with:
-          name: car-mod-maker-${{ runner.os }}
-          path: dist/car-mod-maker
+          name: car-mod-maker-${{ matrix.name }}
+          path: out/*
+          compression-level: 0

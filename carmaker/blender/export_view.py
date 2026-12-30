@@ -1,6 +1,7 @@
 # Car Mod Maker (Blender), after carkit's inspect: gives every material of a part a part of its own (so a wheel whose
 # tyre and rim are one object can still be told apart), refreshes work/inspection.json, and writes work/view.glb, a light
 # copy with small pictures for the 3D view.
+# work/splits.json, when there, says which one-piece wheels to cut into tyre and rim (see split_wheels.py).
 # Run: blender -b --factory-startup -t 4 --python export_view.py -- <project>/work <split: 0|1>
 import bpy, json, os, pathlib, sys
 sys.stdout.reconfigure(errors='replace'); sys.stderr.reconfigure(errors='replace')
@@ -33,6 +34,12 @@ if SPLIT:
         for x in [o, *(set(sc.objects) - before)]:
             slot = x.material_slots[x.data.polygons[0].material_index].material if x.material_slots else None
             x.name = f'{base}|{slot.name[:20] if slot else "none"}'
+    bpy.ops.wm.save_as_mainfile(filepath=str(W / 'imported.blend'))
+
+if (W / 'splits.json').is_file():
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import split_wheels
+    split_wheels.run(W / 'splits.json', sc)
     bpy.ops.wm.save_as_mainfile(filepath=str(W / 'imported.blend'))
 
 f = W / 'inspection.json'

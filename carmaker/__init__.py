@@ -1,2 +1,2 @@
-"""Car Mod Maker: a guided, point-and-click front end for carkit. No AI and no internet connection are used."""
+"""Car Mod Maker: a guided, point-and-click front end for carkit. No AI is used, and the internet only for uploading."""
 __version__ = '0.1.0'

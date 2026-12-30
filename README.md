@@ -1,7 +1,7 @@
 # Car Mod Maker
 
 Make a car mod for **GT3 Revisited** and **GT4 Revisited** from a 3D model, by pointing and clicking. It uses no AI and
-works without an internet connection. You choose the wheels, paint and lamps on the car in a 3D view, fill in the real
+needs the internet only for uploading. You choose the wheels, paint and lamps on the car in a 3D view, fill in the real
 car's figures, and get one ZIP for each game.
 
 > Early version (0.1). Always look at the finished car in the game before you share it.
@@ -16,7 +16,11 @@ car's figures, and get one ZIP for each game.
 
 ## Start it
 
-With Python 3.11 or newer:
+Download the app for Windows or Linux from the [releases page](https://github.com/sxdot/car-mod-maker/releases), unpack
+it and start `car-mod-maker` in its folder. It needs no Python. Windows may warn about an unknown publisher, because the
+program is not signed.
+
+Or run it from this source, with Python 3.11 or newer:
 
 ```bash
 python3 -m pip install -r requirements.txt
@@ -26,27 +30,52 @@ python3 -m pip install -r requirements.txt
 python3 car-mod-maker.py
 ```
 
-It opens in a window of its own (Edge or Chrome) or in your browser. The packaged app needs no Python: start
-`car-mod-maker` in its folder. Open **Settings** once and choose Blender, the tools and the discs.
+It opens in a window of its own (Edge or Chrome) or in your browser. Open **Settings** once and choose Blender, the tools and the discs.
 
-## The five steps
+## The six steps
 
 1. **Wheels.** Check that the arrow points ahead of the nose. Mark the tyres, rims and brakes, and remove shadows and stands.
+   If a wheel is one piece, click it and press **Split tyre from rim**. A slider moves the cut, and you can undo it.
 2. **Materials.** Say what is paint, glass, chrome, lamp or plain. The app guesses from the names in the model.
 3. **Details.** The real car's wheelbase (needed), weight, engine, gears, tyres and colours, and a donor car from each disc.
    Sizes you leave empty come from the model, everything else from the donor. The best matches are at the top of the list.
-4. **Lamps.** Convert the body, then check the lamps the app found and add missing ones by clicking on them.
-5. **Finish.** Makes the dealer pictures and both ZIPs, and checks them with the game tools.
+   The **torque curve calculator** shows the engine's curve. Drag its points, or type in a dyno sheet's torque or power.
+4. **Lamps, exhaust.** Convert the body, then check the lamps the app found and add missing ones by clicking on them.
+   Place the exhaust pipes the same way, one or a pair, and choose where they point.
+5. **Sound, smoke** (optional). Your own engine and exhaust loops, other sounds, and exhaust smoke. See below.
+6. **Finish.** Makes the dealer pictures and both ZIPs, and checks them with the game tools. From here you can also take
+   screenshots in both games and upload to gtmods.site.
 
 Everything is saved as you go, in `CarMods` in your home folder unless you choose another place.
 
+## Sound and smoke
+
+Engine and exhaust sounds are made from short recordings, each held at steady revs. End each file's name with its revs
+(`exhaust_03000.wav`) or type them in. Plain WAV files up to 48 kHz work as they are. FLAC, Ogg, MP3 and other WAV files
+need [ffmpeg](https://ffmpeg.org). **Make them and listen** plays the result from idle to the highest revs.
+
+| | GT3 Revisited | GT4 Revisited | GT4 R-Spec |
+|---|---|---|---|
+| Engine and exhaust sound | yes | yes | yes |
+| Turbo whistle, blow-off, gear whine, backfire | no | no | 1.2.0 or newer |
+| Exhaust flames where you put the pipes | no | 0.3.0 or newer | yes |
+| Exhaust smoke | no | no | versions that know `[exhaust_smoke]` |
+
+Online, other players hear your engine sound only in GT4 R-Spec, or if they have the mod too.
+
+## Screenshots and uploading
+
+Screenshots start each game for a few seconds, with only this car as a mod. Your own mods and saves are not touched.
+
+Uploading uses your own gtmods.site account. Your password goes only to the site and is never saved. Nothing is sent
+until you press **Upload**, and a mod you upload is public. If you already have the car there, it gets a new version.
+
 ## What it cannot do yet
 
-- **A model where tyre and rim are one part with one material** has to be split in Blender first. The app can only tell
-  them apart by part or by material.
+- **A wheel that is one piece with the car's body** has to be cut off in Blender first. The app splits only wheels that
+  are parts of their own.
 - Pop-up headlamps, air brakes and extra liveries have no buttons. They work if you write them into `car.toml`
   (see [carkit/README.md](carkit/README.md)), and the app keeps them.
-- It takes no pictures inside the games and does not upload.
 - The torque curve goes exactly through the peak figures you give. Between them it is an estimate.
 
 ## Projects and carkit
@@ -66,6 +95,10 @@ as `car.toml.before-app`, because comments are lost.
 | `carmaker/project.py` | the project: `car.toml`, materials, lamps, what is still missing |
 | `carmaker/donors.py` | the cars on the discs, best match first |
 | `carmaker/jobs.py` | the long steps, through carkit and Blender |
+| `carmaker/blender/split_wheels.py` | cuts one-piece wheels into tyre and rim |
+| `carmaker/sounds.py`, `soundpack.py` | the engine sounds; `soundpack.py` is a copy from the R-Spec Sound Maker |
+| `carmaker/curves.py` | the torque curve calculator |
+| `carmaker/site.py` | uploading to gtmods.site |
 | `carmaker/server.py` | the local server; only this computer can reach it, and only with the key in its address |
 | `carmaker/web/` | the pages and the 3D view |
 
@@ -74,5 +107,6 @@ Tests (no Blender or discs needed): `python3 -m unittest discover -s tests`. Git
 
 ## Licences
 
-Car Mod Maker and carkit: LGPL-3.0-or-later ([LICENSE](LICENSE), [COPYING](COPYING)). three.js: MIT ([licenses](licenses)).
+Car Mod Maker and carkit: LGPL-3.0-or-later ([LICENSE](LICENSE), [COPYING](COPYING)). three.js and
+`soundpack.py`: MIT ([licenses](licenses)).
 Only share a car if its model's licence allows it, and keep its author's credit.

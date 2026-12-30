@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import __version__, donors, jobs, settings
+from . import __version__, curves, donors, jobs, settings, site
 from . import project as pj
 
 WEB = jobs.ROOT / 'carmaker' / 'web'
@@ -99,11 +99,11 @@ class App:
 
     def start(self, q):
         self._idle()
-        if q.get('kind') not in ('read', 'convert', 'lamps', 'build'):
+        if q.get('kind') not in ('read', 'split', 'convert', 'lamps', 'sounds', 'build', 'shots', 'upload'):
             raise pj.ProjectError('Unknown step.')
-        if 'blender' in settings.problems(settings.load()):
+        if q['kind'] not in ('shots', 'upload', 'sounds') and 'blender' in settings.problems(settings.load()):
             raise pj.ProjectError(settings.problems(settings.load())['blender'] + ' (Settings)')
-        self.job = jobs.Job(q['kind'], self._open()).start()
+        self.job = jobs.Job(q['kind'], self._open(), q.get('args')).start()
         return self.job.view()
 
     def progress(self, q):
@@ -124,6 +124,27 @@ class App:
             return dict(cars=donors.ranked('gt3r' if q.get('game') == 'gt3r' else 'gt4r', settings.load(), want))
         except donors.DonorError as x:
             raise pj.ProjectError(str(x)) from x
+
+    def sounds(self, q):
+        self._idle()
+        self._open().change_sounds(q)
+        return self.project.view()
+
+    def curve(self, q):
+        self._open()
+        return curves.look(self.project.doc, q)
+
+    def account(self, q):
+        """Who is signed in to gtmods.site; signs in or out when asked."""
+        try:
+            if q.get('leave'):
+                site.logout()
+                return dict(user=None)
+            if q.get('password'):
+                return dict(user=site.login(str(q.get('name', '')).strip(), str(q['password'])))
+            return dict(user=site.user())
+        except site.SiteError as e:
+            raise pj.ProjectError(str(e)) from e
 
     def show(self, q):
         """Open the finished ZIPs' folder, or the project's, in the file manager."""
@@ -150,7 +171,7 @@ class App:
             raise pj.ProjectError('Wait for the running step to finish, or stop it first.')
 
 
-CALLS = ('state', 'settings', 'browse', 'new', 'open', 'close', 'change', 'start', 'progress', 'stop', 'donors', 'show', 'quit')
+CALLS = ('state', 'settings', 'browse', 'new', 'open', 'close', 'change', 'start', 'progress', 'stop', 'donors', 'account', 'sounds', 'curve', 'show', 'quit')
 FILES = {'view': 'work/view.glb', 'body': None, 'rim': None, 'sheet': 'work/pictures/sheet.png'}
 
 
@@ -195,6 +216,10 @@ def handler(app):
 
         def _file(self, what):
             p = app.project
+            if p and what in p.pictures():
+                return self._send(200, p.pictures()[what].read_bytes(), 'image/png')
+            if p and what in ('sound-engine', 'sound-exhaust') and (p.dir / 'work/sounds' / f'{what[6:]}.wav').is_file():
+                return self._send(200, (p.dir / 'work/sounds' / f'{what[6:]}.wav').read_bytes(), 'audio/wav')
             if not p or what not in FILES:
                 return self._send(404, {'error': 'not found'})
             f = p.dir / FILES[what] if FILES[what] else None

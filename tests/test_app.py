@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -133,6 +134,77 @@ class Projects(Temp):
         self.assertEqual(p.car_toml()['car']['name'], p.doc['project']['title'])
         pj.Project(p.dir)
 
+    def test_exhausts_go_to_gt4_only(self):
+        p = self.make()
+        p.change({'exhausts': [dict(at=[0.4, 0.3, -2.1], dir=[0, 0, -2])]})
+        self.assertEqual(p.car_toml()['gt4r']['model'], {'exhaust': '0.400 0.300 -2.100 0.000 0.000 -1.000'})
+        self.assertNotIn('model', p.car_toml().get('gt3r', {}))
+        p.change({'exhausts': []})
+        self.assertNotIn('model', p.car_toml()['gt4r'])
+
+    def test_smoke(self):
+        p = self.make()
+        p.change({'smoke': dict(color='#112233', amount=9, idle=0.1, size=1, rpm='3000:80, 1500:25')})
+        self.assertEqual(p.car_toml()['gt4r']['exhaust_smoke'], dict(color='#112233', amount=4, idle=0.1, size=1, rpm='1500:25 3000:80'))
+        self.assertTrue(p.todo()['extras'])
+        for bad in (dict(color='x'), dict(rpm='fast'), dict(rpm='1000:200'), dict(amount='a')):
+            with self.assertRaises(pj.ProjectError):
+                p.change({'smoke': bad})
+        p.change({'smoke': None})
+        self.assertNotIn('exhaust_smoke', p.car_toml().get('gt4r', {}))
+
+    def test_own_sounds(self):
+        import math, wave, zipfile
+        from carmaker import soundpack, sounds
+        p = self.make()
+        src = p.dir.parent / 'loops'; src.mkdir()
+        for rpm in (1000, 3000):
+            with wave.open(str(src / f'eng_{rpm:05d}.wav'), 'wb') as w:
+                w.setnchannels(2); w.setsampwidth(2); w.setframerate(22050)
+                w.writeframes(b''.join(struct.pack('<hh', *[int(9000 * math.sin(i * rpm / 9000))] * 2) for i in range(2800)))
+        p.change_sounds(dict(kind='engine', add=[str(f) for f in sorted(src.iterdir())]))
+        p.change_sounds(dict(kind='backfire', file=str(src / 'eng_01000.wav')))
+        self.assertEqual([r['rpm'] for r in p.app['sounds']['engine']], [1000, 3000])
+        d = p.car_toml()
+        self.assertEqual(d['gt4r']['sounds'], {'engine': 'sounds/engine.engn', 'backfire': 'sounds/backfire.wav'})
+        n = d['powertrain']['sound_id']
+        self.assertTrue(62000 <= n <= 65535)
+        j = jobs.Job('sounds', p); j._work()
+        self.assertEqual((j.state, j.error), ('done', ''), j.lines)
+        self.assertEqual(p.sounds_made(), ['engine'])
+        (p.dir / 'dist').mkdir(exist_ok=True)
+        for g in ('GT3R', 'GT4R'):
+            with zipfile.ZipFile(p.dir / f'dist/x_{g}.zip', 'w') as z:
+                z.writestr('a', 'a')
+        j.packed()
+        mod = p.doc['project']['mod']
+        three, four = (zipfile.ZipFile(p.dir / f'dist/x_{g}.zip') for g in ('GT3R', 'GT4R'))
+        self.assertEqual(set(three.namelist()), {'a', f'{mod}/files/sound/engine/{n}'})
+        self.assertEqual(set(four.namelist()), {'a', f'{mod}/files/sound/engine/{n}', f'{mod}/sounds/engine.engn', f'{mod}/sounds/backfire.wav'})
+        (src / 'gt3.engn').write_bytes(three.read(f'{mod}/files/sound/engine/{n}'))
+        _, layers = soundpack.parse_bank(src / 'gt3.engn')
+        self.assertEqual([(x['rpm'], x['volume'], round(x['rate'] / 24000, 1)) for x in layers], [(1000, 10000, 1.0), (3000, 10000, 1.0)])
+        three.close(); four.close()
+        p.change_sounds(dict(kind='engine', rows=[dict(file=p.app['sounds']['engine'][0]['file'], rpm=None)]))
+        self.assertTrue(p.sound_problem())
+
+    def test_curve_calculator(self):
+        from carmaker import curves
+        doc = {'engine': dict(power_ps=139, power_rpm=6100, torque_nm=168, torque_rpm=4600, redline_rpm=7000)}
+        c = curves.look(doc, {})
+        self.assertEqual((c['power'][0], c['torque']), (139, [168, 4600]))
+        self.assertEqual(curves.look(doc, {'text': c['text'], 'scale_nm': 200})['torque'][0], 200)
+        self.assertAlmostEqual(curves.look(doc, {'text': '3000:100 6000:139', 'unit': 'ps'})['points'][1][2], 139, delta=1)
+        # a wide gap between the peak and the highest rpm must not leave the engine without any pull
+        wide = dict(power_ps=228, power_rpm=4200, torque_nm=407, torque_rpm=3200, redline_rpm=6000)
+        c = curves.look({'engine': wide}, {})
+        self.assertGreater(min(x[2] for x in c['points'] if x[0] > 4200), 150)
+        self.assertEqual(c['power'][::2], [228, 4200])
+        self.assertEqual(curves.written(wide), c['text'])
+        for bad in ('x', '1000:5', '1000:5 1000:6'):
+            with self.assertRaises(pj.ProjectError):
+                curves.look(doc, {'text': bad})
+
     def test_makers(self):
         p = self.make()
         for name, bring in (('Volkswagen', (False, False)), ('Citroën', (False, False)), ('Mercedes', (False, False)), ('Volvo', (True, False)), ('Koenigsegg', (True, True))):
@@ -255,6 +327,16 @@ class Lamps(unittest.TestCase):
         made = pj.lamps_to_toml([pj.clean_lamp(dict(kind=k, at=[[0.5, 0.6, 1.9]], faces=[0, 0, 1])) for k in pj.LAMP_KINDS])
         self.assertEqual(set(carkit.lamp_lines(made)), {'head', 'tail', 'brake'})
 
+    def test_exhausts(self):
+        text = '0.4 0.3 -2.1, -0.4 0.3 -2.1 -0.6 0 -0.8'
+        pipes = pj.exhausts_from_text(text)
+        self.assertEqual([p['dir'] for p in pipes], [[0, 0, -1], [-0.6, 0, -0.8]])
+        self.assertEqual(pj.exhausts_from_text(pj.exhausts_to_text(pipes)), pipes)
+        self.assertEqual((pj.exhausts_from_text(''), pj.exhausts_from_text('1 2'), pj.exhausts_from_text('a b c')), ([], None, None))
+        for bad in ([{}], [dict(at=[1, 2, 3], dir=[0, 0, 0])], [dict(at=[1, 2, float('nan')], dir=[0, 0, 1])], pipes * 9, 'x'):
+            with self.assertRaises(pj.ProjectError):
+                pj.exhausts_to_text(bad)
+
     def test_bad_place(self):
         for at in ([], [[1, 2]], [[1, 2, 'x']], [[1, 2, float('nan')]], None):
             with self.assertRaises(pj.ProjectError):
@@ -282,6 +364,97 @@ class Stopping(unittest.TestCase):
                 return
             time.sleep(0.05)
         self.fail('still running')
+
+
+class Uploading(unittest.TestCase):
+    """Against a small stand-in for gtmods.site on this computer. The real site is never asked."""
+    def setUp(self):
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from carmaker import site
+        me = self
+        self.site, self.got, self.mods, self.broken = site, [], [], threading.Event()
+
+        class Fake(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def answer(self, code, body, cookie=None):
+                data = json.dumps(body).encode()
+                self.send_response(code)
+                if cookie:
+                    self.send_header('Set-Cookie', f'{site.COOKIE}={cookie}; Path=/; Secure; HttpOnly')
+                self.send_header('Content-Length', str(len(data))); self.end_headers(); self.wfile.write(data)
+
+            def do_GET(self):
+                if self.path == '/api/v1/auth/me':
+                    ok = self.headers.get('Cookie') == f'{site.COOKIE}=abc'
+                    return self.answer(200 if ok else 401, {'user': {'username': 'pat'}} if ok else {'error': 'no'})
+                if self.path == '/api/v1/me/submissions':
+                    return self.answer(200, {'submissions': me.mods})
+                found = self.path.endswith('/taken') or any(self.path.endswith(f"/{m['game']}/{m['slug']}") for m in me.mods)
+                self.answer(200 if found else 404, {'name': 'X'} if found else {'error': 'none'})
+
+            def do_POST(self):
+                size = int(self.headers['Content-Length'] or 0)
+                body = self.rfile.read(size)
+                if len(body) < size:        # broken off: web servers drop such a request
+                    me.broken.set()
+                    return
+                if self.path.endswith('/login'):
+                    ok = json.loads(body) == {'identifier': 'pat', 'password': 'right'}
+                    return self.answer(200 if ok else 401, {} if ok else {'error': 'Invalid credentials'}, 'abc' if ok else None)
+                me.got.append((self.path, {k.lower(): v for k, v in self.headers.items()}, body))
+                self.answer(201, {'mod_id': 5, 'version_id': 6, 'status': 'pending'})
+        self.server = ThreadingHTTPServer(('127.0.0.1', 0), Fake)
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.dir = tempfile.TemporaryDirectory()
+        self.old = site.SITE, os.environ.get('CARMAKER_CONFIG')
+        site.SITE = f'http://127.0.0.1:{self.server.server_port}'
+        os.environ['CARMAKER_CONFIG'] = self.dir.name
+
+    def tearDown(self):
+        self.site.SITE = self.old[0]
+        os.environ.pop('CARMAKER_CONFIG') if self.old[1] is None else os.environ.update(CARMAKER_CONFIG=self.old[1])
+        self.server.shutdown(); self.server.server_close(); self.dir.cleanup()
+
+    def test_all(self):
+        site, meta = self.site, dict(name='Golf', slug='golf', version='1.0', description='d', changes='', licence='CC BY 4.0')
+        z = Path(self.dir.name) / 'x.zip'; z.write_bytes(b'PK' + bytes(200000))
+        pic = Path(self.dir.name) / 'x.png'; pic.write_bytes(b'\x89PNG\r\n\x1a\n123')
+        with self.assertRaises(site.SiteError):
+            site.upload('gt3r', z, [], meta)
+        with self.assertRaisesRegex(site.SiteError, 'Invalid credentials'):
+            site.login('pat', 'wrong')
+        self.assertEqual((site.login('pat', 'right'), site.user()), ('pat', 'pat'))
+        kept = Path(self.dir.name) / 'site-session.json'
+        self.assertNotIn('right', kept.read_text())
+        if os.name != 'nt':
+            self.assertEqual(kept.stat().st_mode & 0o777, 0o600)
+        r = site.upload('gt3r', z, [pic, pic], meta)
+        self.assertEqual((r['state'], r['new'], r['address']), ('pending', True, site.SITE + '/mods/gt3r/golf'))
+        path, heads, body = self.got[-1]
+        n = int(heads['x-gtmods-metadata-length'])
+        self.assertEqual((path, heads['x-gtmods-screenshot-length'], json.loads(body[:n])['Slug']), ('/api/v1/mods/upload', '11,11', 'golf'))
+        self.assertEqual(body[n + 22:], z.read_bytes())
+        self.mods.append(dict(game='gt3r', slug='golf', name='X', mod_id=5))
+        self.assertFalse(site.upload('gt3r', z, [], {**meta, 'version': '1.1'})['new'])
+        self.assertEqual(self.got[-1][0], '/api/v1/mods/5/versions')
+        with self.assertRaisesRegex(site.SiteError, 'Somebody else'):
+            site.upload('gt3r', z, [], {**meta, 'slug': 'taken'})
+        sent = len(self.got)
+        with self.assertRaisesRegex(site.SiteError, 'Stopped'):
+            site.upload('gt4r', z, [], meta, stopped=lambda: True)
+        self.assertFalse(self.broken.is_set())      # stopped before anything was sent
+        share = [0]
+        with self.assertRaisesRegex(site.SiteError, 'Stopped'):
+            site.upload('gt4r', z, [], meta, told=lambda x: share.__setitem__(0, x), stopped=lambda: share[0] > 0.3)
+        self.assertTrue(self.broken.wait(10))
+        for bad in (dict(slug='A b'), dict(licence=''), dict(version='one two'), dict(name='')):
+            with self.assertRaises(site.SiteError):
+                site.upload('gt4r', z, [], {**meta, **bad})
+        self.assertEqual(len(self.got), sent)
+        site.logout()
+        self.assertFalse(kept.exists())
 
 
 class Donors(unittest.TestCase):
