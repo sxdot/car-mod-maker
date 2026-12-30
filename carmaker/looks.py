@@ -77,7 +77,7 @@ def add_liveries(p):
                     continue
                 picture(p.dir / f, names[now], d / now)
             (d / 'livery.ini').write_text(ini([('name', x['name']), ('author', x.get('author')), ('model', ('mod:' if game == 'gt3r' else '') + label),
-                                              ('paint', x.get('paint', 0)), ('chip', x.get('chip') if game == 'gt4r' else None)]), encoding='utf-8')
+                                              ('paint', x.get('paint', 0)), ('chip', x.get('chip') if game == 'gt4r' else None)]), encoding='utf-8', newline='\n')
     return lost
 
 
@@ -86,7 +86,7 @@ def set_dealer(file, rows):
     text = file.read_text(encoding='utf-8')
     add = ''.join(f'{k} = {v}\n' for k, v in rows)
     text, n = re.subn(r'(?m)^\[dealer\][^\n]*\n', lambda m: m[0] + add, text, count=1)
-    file.write_text(text if n else text.rstrip('\n') + '\n\n[dealer]\n' + add, encoding='utf-8')
+    file.write_text(text if n else text.rstrip('\n') + '\n\n[dealer]\n' + add, encoding='utf-8', newline='\n')
 
 
 def merge(src, to):
@@ -117,7 +117,7 @@ def add_kits(p, kits):
                     continue
                 if not to.is_dir():
                     to.mkdir(parents=True)
-                    (to / 'mod.ini').write_text((src / 'mod.ini').read_text(encoding='utf-8').replace(k['title'], p.doc['project']['title']), encoding='utf-8')
+                    (to / 'mod.ini').write_text((src / 'mod.ini').read_text(encoding='utf-8').replace(k['title'], p.doc['project']['title']), encoding='utf-8', newline='\n')
                 merge(src, to)
             if game == 'gt4r':
                 set_dealer(main / 'cars' / f'{k["label"]}.ini', [('kit_of', label), ('kit', name)])
@@ -125,7 +125,7 @@ def add_kits(p, kits):
                 thanks.append(f'\n--- {name} ---\n' + (kit.dir / game / k['mod'] / 'README.txt').read_text(encoding='utf-8'))
         if thanks:
             f = main / 'README.txt'
-            f.write_text((f.read_text(encoding='utf-8') if f.is_file() else '') + ''.join(thanks), encoding='utf-8')
+            f.write_text((f.read_text(encoding='utf-8') if f.is_file() else '') + ''.join(thanks), encoding='utf-8', newline='\n')
         if game == 'gt4r' and p.app.get('stock_name'):
             set_dealer(main / 'cars' / f'{label}.ini', [('kit', p.app['stock_name'])])
 

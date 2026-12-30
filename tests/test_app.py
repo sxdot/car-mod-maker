@@ -457,7 +457,7 @@ class Looks(Temp):
         k = p.doc['project']; (p.dir / 'dist').mkdir(exist_ok=True)
         for g in ('gt3r', 'gt4r'):
             m = p.dir / g / k['mod']; (m / 'cars').mkdir(parents=True)
-            (m / 'cars' / f'{k["label"]}.ini').write_text(car); (m / 'mod.ini').write_text(f'[mod]\nname = {k["title"]}\n'); (m / 'README.txt').write_text(k['title'])
+            (m / 'cars' / f'{k["label"]}.ini').write_text(car, encoding='utf-8'); (m / 'mod.ini').write_text(f'[mod]\nname = {k["title"]}\n', encoding='utf-8'); (m / 'README.txt').write_text(k['title'], encoding='utf-8')
             (p.dir / 'dist' / f'x_{g.upper()}.zip').write_bytes(b'')
 
     def test_a_livery_goes_into_both_mods(self):
@@ -505,7 +505,7 @@ class Looks(Temp):
             with self.assertRaises(pj.ProjectError):
                 wrong()
         self.packed(p); self.packed(kit); p.change_looks({'stock_name': 'Plain'})
-        w = kit.dir / 'gt4r' / (b['mod'] + '_wheels'); (w / 'wheels').mkdir(parents=True); (w / 'wheels/r.ini').write_text('r'); (w / 'mod.ini').write_text(b['title'] + ' rims')
+        w = kit.dir / 'gt4r' / (b['mod'] + '_wheels'); (w / 'wheels').mkdir(parents=True); (w / 'wheels/r.ini').write_text('r', encoding='utf-8'); (w / 'mod.ini').write_text(b['title'] + ' rims', encoding='utf-8')
         looks.add_kits(p, [(kit, 'Kit B')]); looks.zip_again(p)
         with zipfile.ZipFile(p.dir / 'dist/x_GT4R.zip') as z:
             text = z.read(f'{a["mod"]}/cars/{b["label"]}.ini').decode()
@@ -515,7 +515,7 @@ class Looks(Temp):
         with zipfile.ZipFile(p.dir / 'dist/x_GT3R.zip') as z:
             self.assertNotIn('kit_of', z.read(f'{a["mod"]}/cars/{b["label"]}.ini').decode())
         self.assertFalse(kit.built())
-        (kit.dir / 'work/built.json').write_text(json.dumps({'key': looks.built_key(kit)})); self.assertTrue(kit.built())
+        (kit.dir / 'work/built.json').write_text(json.dumps({'key': looks.built_key(kit)}), encoding='utf-8'); self.assertTrue(kit.built())
         kit.change({'set': {'body.weight_kg': 999}}); self.assertFalse(kit.built())
         (kit.dir / 'car.toml').unlink()
         self.assertTrue(any(must for must, _ in p.todo()['looks']))
@@ -523,7 +523,7 @@ class Looks(Temp):
     def test_another_cars_engine_sound(self):
         p = self.make()
         p.app['sound_like'] = {'gt4r': {'id': 47906, 'name': 'RX-8'}}; p.save()
-        d = tomllib.loads((p.dir / 'car.toml').read_text())
+        d = tomllib.loads((p.dir / 'car.toml').read_text(encoding='utf-8'))
         self.assertEqual(d['gt4r']['powertrain']['sound_id'], 47906); self.assertNotIn('sound_id', d.get('gt3r', {}).get('powertrain', {}))
         self.assertEqual(pj.Project(p.dir).app['sound_like'], p.app['sound_like'])
         p.app['sounds'] = {'engine': [{'file': 'sounds/engine/a.wav', 'rpm': 1000}]}       # their own loops win
