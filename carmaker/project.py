@@ -13,6 +13,7 @@ import unicodedata
 import zipfile
 from pathlib import Path
 
+from . import looks
 from . import sounds as snd
 from . import guess, tomlw
 
@@ -166,7 +167,8 @@ class Project:
         self.app = {'made_here': False, 'parts': {}, 'parts_changed': False, 'materials': {}, 'only_part': {}, 'lamps': None,
                     'base_materials': self.doc.get('materials', []), 'credits': None, 'kind': None, 'dealer': 'auto', 'curve_here': False,
                     'converted_with': None, 'splits': {}, 'sounds': {},
-                    'axles': None, 'wheel': None, 'wheels_put': False}      # stand-in tyres for a model without wheels; a wheel model of their own
+                    'axles': None, 'wheel': None, 'wheels_put': False,
+                    'sound_like': {}, 'liveries': [], 'kits': [], 'stock_name': '', 'kit_of': None}      # stand-in tyres for a model without wheels; a wheel model of their own
         fresh = copy.deepcopy(self.app)
         f = self.dir / 'carmaker.json'
         if f.is_file():
@@ -179,7 +181,7 @@ class Project:
                 self.doc = doc           # with what car.toml has no place for, such as half-filled engine figures
             else:
                 # car.toml was edited outside the app: that is the newer work, so it is kept as it stands from here on
-                self.app = {**fresh, **{k: self.app[k] for k in ('converted_with', 'splits', 'sounds', 'axles', 'wheel', 'wheels_put') if k in self.app}}
+                self.app = {**fresh, **{k: self.app[k] for k in ('converted_with', 'splits', 'sounds', 'axles', 'wheel', 'wheels_put', 'sound_like', 'liveries', 'kits', 'stock_name', 'kit_of') if k in self.app}}
         for s in ('project', 'source', 'car', 'body', 'maker', 'credits'):
             self.doc.setdefault(s, {})
         missing = [k for k in ('mod', 'label', 'model', 'title') if not self.doc['project'].get(k)]
@@ -546,6 +548,10 @@ class Project:
                 made = curves.written(engine)
                 if made:
                     engine['curve'] = made
+        own = any(self.app['sounds'].get(k) for k in snd.LOOPS)
+        for game, x in self.app['sound_like'].items():       # another disc car's engine; loops of their own go before it
+            if not own:
+                d.setdefault('powertrain', {}); d.setdefault(game, {}).setdefault('powertrain', {})['sound_id'] = x['id']
         snd.sections(d, self.app['sounds'], d['project']['label'])
         return {k: v for k, v in d.items() if v != {}}
 
@@ -575,6 +581,136 @@ class Project:
             s['fade'] = min(500, max(0, int(q['fade'])))
         self.app['sounds'] = s
         self.save()
+
+    # ------------------------------------------------------------------ liveries and body kits
+    def change_looks(self, q):
+        """add: a new livery's name. livery: a key, with what changes in it (None: remove it). kits: [{dir, name}]."""
+        rows = copy.deepcopy(self.app['liveries'])
+        if q.get('add'):
+            name = one_line(q['add']).replace('=', '-')[:40]
+            if not name:
+                raise ProjectError('Give the livery a name first.')
+            key, n = slug(name, 24) or 'livery', 2
+            while any(x['key'] == key for x in rows):
+                key = f'{slug(name, 20) or "livery"}_{n}'; n += 1
+            rows.append(dict(key=key, name=name, author=(self.app['credits'] or {}).get('converter', ''), paint=0, pictures={}))
+        if q.get('livery'):
+            x = next((x for x in rows if x['key'] == q['livery']), None)
+            if x is None:
+                raise ProjectError('This livery is gone.')
+            if q.get('remove'):
+                rows.remove(x)
+            if one_line(q.get('name') or ''):
+                x['name'] = one_line(q['name']).replace('=', '-')[:40]      # its folder keeps its name: saves know the livery by it
+            if 'author' in q:
+                x['author'] = one_line(q['author'] or '')[:80]
+            if 'paint' in q:
+                x['paint'] = max(0, min(len(self.doc.get('paints', {})) - 1, int(q['paint'])))
+            if 'chip' in q:
+                found = re.findall(r'#[0-9a-fA-F]{6}', q['chip'] or '')[:4]
+                x['chip'] = ', '.join(found)
+            for tex, f in (q.get('pictures') or {}).items():
+                if tex not in looks.template(self):
+                    raise ProjectError('The car has no such texture.')
+                x['pictures'] = {k: v for k, v in x['pictures'].items() if looks.same(k, [tex]) != tex}
+                if f:
+                    x['pictures'][tex] = self._bring_picture(f, x['key'])
+        self.app['liveries'] = rows
+        if 'kits' in q:
+            if self.app['kit_of'] and q['kits']:
+                raise ProjectError('This car is itself a body kit. Add the kits to the main car.')
+            kits = []
+            for k in q['kits']:
+                other = Project(k['dir'])
+                name = one_line(k.get('name') or '').replace('=', '-')[:24]
+                if other.dir == self.dir or any(Path(x['dir']) == other.dir for x in kits):
+                    raise ProjectError('This car is in the list already.')
+                if other.app['kits']:
+                    raise ProjectError(f'{other.doc["project"]["title"]} has body kits of its own, so it cannot be one.')
+                mine = [self.doc['project']] + [Project(x['dir']).doc['project'] for x in kits]
+                for key, what in (('label', 'label'), ('model', 'model name'), ('mod', 'mod folder')):
+                    if any(other.doc['project'][key] == m[key] for m in mine):
+                        raise ProjectError(f'{other.doc["project"]["title"]} has the same {what} as another car here. Use "Start a new kit" instead.')
+                kits.append(dict(dir=str(other.dir), name=name or other.doc['project']['title'][:24]))
+            if len({k['name'].lower() for k in kits}) < len(kits):
+                raise ProjectError('Two kits have the same name.')
+            self.app['kits'] = kits
+        if 'stock_name' in q:
+            self.app['stock_name'] = one_line(q['stock_name'] or '').replace('=', '-')[:24]
+        self.save()
+
+    def _bring_picture(self, f, key):
+        from PIL import Image
+        f = Path(f).expanduser()
+        try:
+            with Image.open(f) as im:
+                im.verify()
+        except (OSError, ValueError, SyntaxError) as e:
+            raise ProjectError(f'{f.name} is not a picture the app can read. Save it as PNG.') from e
+        to, n = self.dir / 'liveries' / key / (slug(f.stem, 60) + f.suffix.lower()), 2
+        while to.exists() and to.resolve() != f.resolve() and to.read_bytes() != f.read_bytes():
+            to = to.with_name(f'{slug(f.stem, 56)}_{n}{f.suffix.lower()}'); n += 1
+        if to.resolve() != f.resolve():
+            to.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(f, to)
+        return to.relative_to(self.dir).as_posix()
+
+    def start_kit(self, name):
+        """A copy of this car as a project of its own, to change its parts or figures: added to the kits here."""
+        name = one_line(name or '').replace('=', '-')[:24]
+        if not name:
+            raise ProjectError('Give the kit a name first, such as Kit B.')
+        if self.app['kit_of']:
+            raise ProjectError('This car is itself a body kit. Start new kits from the main car.')
+        if any(k['name'].lower() == name.lower() for k in self.app['kits']):
+            raise ProjectError('Two kits have the same name.')
+        me = self.doc['project']
+        to = self.dir.with_name(f'{self.dir.name}-{re.sub(r"[^A-Za-z0-9]+", "-", ascii_name(name)).strip("-") or "Kit"}')
+        if to.exists():
+            raise ProjectError(f'The folder {to} is there already.')
+        tail = slug(name, 10) or 'kit'
+        taken = [me] + [Project(k['dir']).doc['project'] for k in self.app['kits'] if (Path(k['dir']) / 'car.toml').is_file()]
+        new = {}
+        for key, most in (('mod', 24), ('label', 24), ('model', 20)):
+            stem, n = f'{me[key][:most - len(tail) - 1].rstrip("_")}_{tail}', 2
+            while any(stem == t[key] for t in taken):
+                stem = f'{me[key][:most - len(tail) - 3].rstrip("_")}_{tail}{n}'; n += 1
+            new[key] = stem
+        try:
+            skip = {'dist', 'gt3r', 'gt4r', 'previews', 'liveries'}
+            shutil.copytree(self.dir, to, ignore=lambda d, names: [n for n in names if (Path(d) == self.dir and n in skip) or
+                            (Path(d) == self.dir / 'work' and n in ('pictures', 'shots', 'livery-template', 'conversion.json', 'result.json', 'uploads.json', 'built.json'))])
+            for d in ('previews', 'dist'):
+                (to / d).mkdir()
+            kit = Project(to)
+            kit.doc['project'] = {**me, **new, 'title': f'{me["title"]} {name}'}
+            kit.doc['car']['name'] = f'{self.doc["car"].get("name") or me["title"]} {name}'
+            if kit.doc.get('wheel', {}).get('label'):
+                kit.doc['wheel']['label'] = f'{new["model"]}_rim'
+            kit.app.update(kits=[], liveries=[], stock_name='', converted_with=None, kit_of=dict(dir=str(self.dir), title=me['title']))
+            kit.app['converted_with'] = ''
+            kit.save()
+        except Exception:
+            shutil.rmtree(to, ignore_errors=True)
+            raise
+        self.app['kits'] = [*self.app['kits'], dict(dir=str(to), name=name)]
+        self.save()
+        return kit
+
+    def kit_rows(self):
+        out = []
+        for k in self.app['kits']:
+            row = dict(k, title='', state='The project was not found')
+            try:
+                other = Project(k['dir'])
+                stop = any(must for step in other.todo().values() for must, _ in step)
+                row.update(title=other.doc['project']['title'], state='unfinished' if stop else 'ready' if other.built() else 'will be made')
+            except (ProjectError, OSError, KeyError):
+                pass
+            out.append(row)
+        return out
+
+    def built(self):
+        return bool(self.zips()) and (self._json('work/built.json') or {}).get('key') == looks.built_key(self)
 
     def _bring_sound(self, f, kind):
         f = Path(f).expanduser()
@@ -758,7 +894,7 @@ class Project:
 
     def todo(self):
         """What still stands in the way, step by step: {step: [(must, text)]}."""
-        out = {'parts': [], 'materials': [], 'details': [], 'lamps': [], 'extras': [], 'finish': []}
+        out = {'parts': [], 'materials': [], 'details': [], 'lamps': [], 'extras': [], 'looks': [], 'finish': []}
         src = self.doc['source']
         if self.inspection:
             roles = set(self.app['parts'].values())
@@ -794,6 +930,12 @@ class Project:
         smoke = self.doc.get('gt4r', {}).get('exhaust_smoke')
         if self.sound_problem():
             out['extras'].append((True, self.sound_problem()))
+        for x in self.app['liveries']:
+            if not x['pictures']:
+                out['looks'].append((True, f'Livery {x["name"]}: choose at least one painted picture, or remove it.'))
+        for k in self.kit_rows():
+            if k['state'] not in ('ready', 'will be made'):
+                out['looks'].append((True, f'{k["name"]}: ' + ('open this kit and finish its steps.' if k['state'] == 'unfinished' else 'its project was not found.')))
         if smoke is not None and self.exhausts() == []:
             out['extras'].append((False, 'The smoke comes out of the exhaust pipes: place them on the car in the step before.'))
         if self.exhausts() == []:
@@ -816,7 +958,7 @@ class Project:
                     parts=[dict(name=o['name'], role=self.app['parts'].get(o['name'], 'body'), faces=o['faces'], mats=o['mats'])
                            for o in (self.inspection or {}).get('objects', [])],
                     materials=self.materials(), lamps=self.lamp_list(), exhausts=self.exhausts(), hubs=self.hubs(), todo=self.todo(), converted=self.converted(),
-                    shots=self.shots(), sounds_made=self.sounds_made(), uploads=self._json('work/uploads.json') or {}, imported=(self.dir / 'work/view.glb').is_file() and bool(self.inspection),
+                    textures=looks.textures(self), kits=self.kit_rows(), shots=self.shots(), sounds_made=self.sounds_made(), uploads=self._json('work/uploads.json') or {}, imported=(self.dir / 'work/view.glb').is_file() and bool(self.inspection),
                     sheet=(self.dir / 'work/pictures/sheet.png').is_file(), result=self._json('work/result.json'),
                     zips=[dict(name=z.name, size=z.stat().st_size) for z in zips])
 

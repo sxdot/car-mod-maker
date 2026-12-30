@@ -100,16 +100,17 @@ def pack(p):
     """Put the finished sounds into both packed mods and their ZIPs."""
     s, made, label, mod = p.app['sounds'], p.dir / 'work/sounds', p.doc['project']['label'], p.doc['project']['mod']
     n = f'{number(label):05d}'
+    own = f'sounds/{label}_'         # body kits share one mod folder: every car's files need names of their own
     add = {'gt3r': {}, 'gt4r': {}}
     for kind, folders in (('engine', ['engine']), ('exhaust', [f'{a}{i}' for a in ('normal', 'turbo') for i in range(4)])):
         if s.get(kind):
             bank = (made / f'{kind}.engn').read_bytes()
-            add['gt4r'][f'sounds/{kind}.engn'] = bank
+            add['gt4r'][f'{own}{kind}.engn'] = bank
             for f in folders:
                 add['gt3r'][f'files/sound/{f}/{n}'] = for_gt3(bank); add['gt4r'][f'files/sound/{f}/{n}'] = bank
     for e in EFFECTS:
         if s.get(e):
-            add['gt4r'][f'sounds/{e}{Path(s[e]).suffix.lower()}'] = (p.dir / s[e]).read_bytes()
+            add['gt4r'][f'{own}{e}{Path(s[e]).suffix.lower()}'] = (p.dir / s[e]).read_bytes()
     for z in p.zips():
         game = z.stem[-4:].lower()
         with zipfile.ZipFile(z, 'a', zipfile.ZIP_DEFLATED) as f:
@@ -123,7 +124,7 @@ def sections(d, s, label):
     """What the car's files say about the sounds."""
     if s.get('engine') or s.get('exhaust'):
         d.setdefault('powertrain', {})['sound_id'] = number(label)
-    own = {k: f'sounds/{k}.engn' for k in LOOPS if s.get(k)}
-    own.update({e: f'sounds/{e}{Path(s[e]).suffix.lower()}' for e in EFFECTS if s.get(e)})
+    own = {k: f'sounds/{label}_{k}.engn' for k in LOOPS if s.get(k)}
+    own.update({e: f'sounds/{label}_{e}{Path(s[e]).suffix.lower()}' for e in EFFECTS if s.get(e)})
     if own:
         d.setdefault('gt4r', {})['sounds'] = {**d.get('gt4r', {}).get('sounds', {}), **own}

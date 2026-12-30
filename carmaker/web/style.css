@@ -55,3 +55,5 @@ svg.curve{width:100%;touch-action:none}svg.curve text{fill:var(--soft);font-size
 table.gears{width:100%;font-size:13.5px;margin:10px 0}table.gears td,table.gears th{text-align:left;padding:3px 6px}
 .box{margin:14px 0;padding:10px 14px;border:1px solid var(--accent);border-radius:8px}.box h2{margin-top:2px}
 .fields>*{min-width:0}.fields .row{margin:0;flex-wrap:nowrap}.row>.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.textures{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.textures>div{min-width:0}.textures img{width:100%;aspect-ratio:1;object-fit:contain;background:var(--bg);border:1px solid var(--line);border-radius:6px;display:block}.textures .name{display:block;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.textures .row{margin:4px 0}
+.item.kit{flex-wrap:wrap}.item.kit input{flex:1 1 100%!important}.item.kit>span{flex:1}

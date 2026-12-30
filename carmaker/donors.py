@@ -9,7 +9,7 @@ from pathlib import Path
 from . import settings
 
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-_cache = {}
+_cache, _sounds = {}, {}
 
 
 class DonorError(Exception):
@@ -68,12 +68,45 @@ def cars(game, s):
                 if not f.is_file():
                     raise DonorError('This gt3tool did not list the cars. Use a newer build of GT3 Revisited.')
                 found = parse_gt3(f)
+                _sounds[key] = parse_engines(Path(d) / 'engines.csv')
         else:
             found = parse_gt4(_run([tool, 'cardb', iso, 'list']))
         if not found:
             raise DonorError('No cars were found on this disc.')
         _cache[key] = found
     return _cache[key]
+
+
+def parse_engines(path):
+    """{car: number of its engine sound} from gt3tool's engines.csv."""
+    out = {}
+    try:
+        with open(path, encoding='utf-8', errors='replace', newline='') as f:
+            for r in csv.DictReader(f):
+                if _num(r.get('sound_id')):
+                    out.setdefault(r['car'], int(_num(r['sound_id'])))
+    except (OSError, KeyError):
+        pass
+    return out
+
+
+def sound(game, s, label, wav):
+    """A disc car's engine sound: its number, and a run through the revs written to wav."""
+    car = next((c for c in cars(game, s) if c['label'] == label), None)
+    if not car:
+        raise DonorError(f'{label} is not on this disc.')
+    if game == 'gt3r':
+        tool, iso = s['gt3tool'], s['iso3']
+        n = _sounds.get((game, tool, iso, Path(iso).stat().st_mtime), {}).get(label)
+        if not n:
+            raise DonorError('The number of this car\'s sound was not found. Choose another car.')
+        _run([tool, 'engine-wav', iso, n, 0, wav])
+        return dict(id=n, turbo=car['turbo'])
+    text = _run([s['gt4tool'], 'sound', s['iso4'], 'car', label, wav])
+    m = re.search(r'engine sound (\d+), (normal|turbo)', text)
+    if not m:
+        raise DonorError('The number of this car\'s sound was not found. Choose another car.')
+    return dict(id=int(m[1]), turbo=m[2] == 'turbo')
 
 
 def distance(car, want):

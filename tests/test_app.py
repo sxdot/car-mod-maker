@@ -167,8 +167,8 @@ class Projects(Temp):
         p.change_sounds(dict(kind='engine', add=[str(f) for f in sorted(src.iterdir())]))
         p.change_sounds(dict(kind='backfire', file=str(src / 'eng_01000.wav')))
         self.assertEqual([r['rpm'] for r in p.app['sounds']['engine']], [1000, 3000])
-        d = p.car_toml()
-        self.assertEqual(d['gt4r']['sounds'], {'engine': 'sounds/engine.engn', 'backfire': 'sounds/backfire.wav'})
+        d, label = p.car_toml(), p.doc['project']['label']
+        self.assertEqual(d['gt4r']['sounds'], {'engine': f'sounds/{label}_engine.engn', 'backfire': f'sounds/{label}_backfire.wav'})
         n = d['powertrain']['sound_id']
         self.assertTrue(62000 <= n <= 65535)
         j = jobs.Job('sounds', p); j._work()
@@ -182,7 +182,7 @@ class Projects(Temp):
         mod = p.doc['project']['mod']
         three, four = (zipfile.ZipFile(p.dir / f'dist/x_{g}.zip') for g in ('GT3R', 'GT4R'))
         self.assertEqual(set(three.namelist()), {'a', f'{mod}/files/sound/engine/{n}'})
-        self.assertEqual(set(four.namelist()), {'a', f'{mod}/files/sound/engine/{n}', f'{mod}/sounds/engine.engn', f'{mod}/sounds/backfire.wav'})
+        self.assertEqual(set(four.namelist()), {'a', f'{mod}/files/sound/engine/{n}', f'{mod}/sounds/{label}_engine.engn', f'{mod}/sounds/{label}_backfire.wav'})
         (src / 'gt3.engn').write_bytes(three.read(f'{mod}/files/sound/engine/{n}'))
         _, layers = soundpack.parse_bank(src / 'gt3.engn')
         self.assertEqual([(x['rpm'], x['volume'], round(x['rate'] / 24000, 1)) for x in layers], [(1000, 10000, 1.0), (3000, 10000, 1.0)])
@@ -439,6 +439,95 @@ class OwnWheels(Temp):
         self.assertNotIn('alpha', rule())               # its picture may have holes in it: as before
         p.change({'materials': {'carpaint': {'role': 'paint', 'flat': True}}})
         self.assertEqual(rule()['alpha'], 'opaque')
+
+
+class Looks(Temp):
+    TEX = 'body-shell-002-0123456789abcdef.png'
+
+    def painted(self, p, tex=None):
+        from PIL import Image
+        d = p.dir / 'work/livery-template'; d.mkdir(parents=True, exist_ok=True)
+        for f in d.iterdir():
+            f.unlink()
+        Image.new('RGB', (64, 32), '#888888').save(d / (tex or self.TEX))
+        Image.new('RGB', (150, 70), '#1030c0').save(self.tmp / 'mine.png')
+        return str(self.tmp / 'mine.png')
+
+    def packed(self, p, car='[car]\nlabel = x\n\n[dealer]\nfor_sale = yes\n'):
+        k = p.doc['project']; (p.dir / 'dist').mkdir(exist_ok=True)
+        for g in ('gt3r', 'gt4r'):
+            m = p.dir / g / k['mod']; (m / 'cars').mkdir(parents=True)
+            (m / 'cars' / f'{k["label"]}.ini').write_text(car); (m / 'mod.ini').write_text(f'[mod]\nname = {k["title"]}\n'); (m / 'README.txt').write_text(k['title'])
+            (p.dir / 'dist' / f'x_{g.upper()}.zip').write_bytes(b'')
+
+    def test_a_livery_goes_into_both_mods(self):
+        import zipfile
+        from PIL import Image
+        from carmaker import looks
+        p = self.make(); f = self.painted(p); self.packed(p)
+        with self.assertRaises(pj.ProjectError):
+            p.change_looks({'add': ' '})
+        p.change_looks({'add': 'Works = 75'})
+        self.assertEqual([(x['key'], x['name']) for x in p.app['liveries']], [('works_75', 'Works - 75')])
+        self.assertTrue(any(must for must, _ in p.todo()['looks']))
+        for bad in ({'pictures': {'../x.png': f}}, {'pictures': {self.TEX: str(p.dir / 'car.toml')}}):
+            with self.assertRaises(pj.ProjectError):
+                p.change_looks({'livery': 'works_75', **bad})
+        p.change_looks({'livery': 'works_75', 'pictures': {self.TEX: f}, 'chip': '#112233 and #445566', 'name': 'Works 76', 'paint': 99})
+        self.assertEqual(p.todo()['looks'], []); self.assertEqual(p.app['liveries'][0]['paint'], len(p.doc.get('paints', {})) - 1 if p.doc.get('paints') else 0)
+        # the body was converted again: the texture has another key, and the livery still finds it
+        now = self.TEX.replace('0123456789abcdef', 'fedcba9876543210'); self.painted(p, now)
+        self.assertEqual(looks.add_liveries(p), []); looks.zip_again(p)
+        label, mod = p.doc['project']['label'], p.doc['project']['mod']
+        for g, model in (('GT3R', 'mod:' + label), ('GT4R', label)):
+            with zipfile.ZipFile(p.dir / f'dist/x_{g}.zip') as z:
+                at = f'{mod}/liveries/{label}_works_75/'
+                text = z.read(at + 'livery.ini').decode()
+                self.assertIn(f'model = {model}\n', text); self.assertIn('name = Works 76\n', text)
+                self.assertEqual('chip = #112233, #445566' in text, g == 'GT4R')
+                with z.open(at + now) as h, Image.open(h) as im:
+                    self.assertEqual((im.size, im.mode), ((128, 64), 'RGB'))
+        self.painted(p, 'body-roof-001-0123456789abcdee.png')
+        self.assertEqual(len(looks.add_liveries(p)), 1)     # said, not dropped in silence
+
+    def test_a_kit_is_a_project_of_its_own_in_one_mod(self):
+        import zipfile
+        from carmaker import looks
+        p = self.make(); key = p.shape_key()
+        kit = p.start_kit('Kit B')
+        a, b = p.doc['project'], kit.doc['project']
+        for k in ('mod', 'label', 'model'):
+            self.assertNotEqual(a[k], b[k])
+        self.assertEqual(p.shape_key(), key); self.assertFalse(kit.converted()); self.assertEqual(kit.app['kit_of']['title'], a['title'])
+        self.assertEqual([k['name'] for k in p.app['kits']], ['Kit B'])
+        for wrong in (lambda: p.start_kit('kit b'), lambda: kit.start_kit('C'), lambda: kit.change_looks({'kits': [{'dir': str(p.dir)}]}),
+                      lambda: p.change_looks({'kits': [{'dir': str(p.dir)}]}), lambda: p.change_looks({'kits': p.app['kits'] * 2})):
+            with self.assertRaises(pj.ProjectError):
+                wrong()
+        self.packed(p); self.packed(kit); p.change_looks({'stock_name': 'Plain'})
+        w = kit.dir / 'gt4r' / (b['mod'] + '_wheels'); (w / 'wheels').mkdir(parents=True); (w / 'wheels/r.ini').write_text('r'); (w / 'mod.ini').write_text(b['title'] + ' rims')
+        looks.add_kits(p, [(kit, 'Kit B')]); looks.zip_again(p)
+        with zipfile.ZipFile(p.dir / 'dist/x_GT4R.zip') as z:
+            text = z.read(f'{a["mod"]}/cars/{b["label"]}.ini').decode()
+            self.assertIn(f'[dealer]\nkit_of = {a["label"]}\nkit = Kit B\nfor_sale', text)
+            self.assertIn('kit = Plain\n', z.read(f'{a["mod"]}/cars/{a["label"]}.ini').decode())
+            self.assertIn(f'{a["mod"]}_wheels/wheels/r.ini', z.namelist()); self.assertEqual(z.read(f'{a["mod"]}_wheels/mod.ini').decode(), a['title'] + ' rims')
+        with zipfile.ZipFile(p.dir / 'dist/x_GT3R.zip') as z:
+            self.assertNotIn('kit_of', z.read(f'{a["mod"]}/cars/{b["label"]}.ini').decode())
+        self.assertFalse(kit.built())
+        (kit.dir / 'work/built.json').write_text(json.dumps({'key': looks.built_key(kit)})); self.assertTrue(kit.built())
+        kit.change({'set': {'body.weight_kg': 999}}); self.assertFalse(kit.built())
+        (kit.dir / 'car.toml').unlink()
+        self.assertTrue(any(must for must, _ in p.todo()['looks']))
+
+    def test_another_cars_engine_sound(self):
+        p = self.make()
+        p.app['sound_like'] = {'gt4r': {'id': 47906, 'name': 'RX-8'}}; p.save()
+        d = tomllib.loads((p.dir / 'car.toml').read_text())
+        self.assertEqual(d['gt4r']['powertrain']['sound_id'], 47906); self.assertNotIn('sound_id', d.get('gt3r', {}).get('powertrain', {}))
+        self.assertEqual(pj.Project(p.dir).app['sound_like'], p.app['sound_like'])
+        p.app['sounds'] = {'engine': [{'file': 'sounds/engine/a.wav', 'rpm': 1000}]}       # their own loops win
+        self.assertNotIn('sound_id', p.car_toml().get('gt4r', {}).get('powertrain', {}))
 
 
 class Lamps(unittest.TestCase):

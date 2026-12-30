@@ -1,6 +1,6 @@
 'use strict';
 const KEY = location.hash.slice(1), $ = id => document.getElementById(id);
-const STEPS = [['parts', 'Wheels'], ['materials', 'Materials'], ['details', 'Details'], ['lamps', 'Lamps, exhaust'], ['extras', 'Sound, smoke'], ['finish', 'Finish']];
+const STEPS = [['parts', 'Wheels'], ['materials', 'Materials'], ['details', 'Details'], ['lamps', 'Lamps, exhaust'], ['extras', 'Sound, smoke'], ['looks', 'Liveries, kits'], ['finish', 'Finish']];
 const PARTS = [['body', 'Body', '#9aa5b1'], ['tyre', 'Tyre', '#2b2f36'], ['rim', 'Rim', '#e0a526'], ['wheel', 'Brakes, hubs', '#8a5bd1'], ['delete', 'Remove', '#cf3f35']];
 const ROLES = [['paint', 'Paint (dealer colours)', '#2f7fd6'], ['livery', 'Livery, decals', '#d667b5'], ['glass', 'Glass', '#62c3d9'], ['chrome', 'Chrome, metal', '#d0d5da'],
   ['head', 'Headlamp', '#ffe27a'], ['tail', 'Tail or brake lamp', '#e2382c'], ['drl', 'Running light', '#ffffff'], ['plain', 'Plain (trim, interior)', '#6b7480']];
@@ -63,7 +63,7 @@ function render() {
   const home = !P || !P.imported;
   document.body.classList.toggle('home', home);
   const top = $('panel').scrollTop;
-  fill($('panel'), home ? (P ? reading() : start()) : {parts: partsStep, materials: materialsStep, details: detailsStep, lamps: lampsStep, extras: extrasStep, finish: finishStep}[step]());
+  fill($('panel'), home ? (P ? reading() : start()) : {parts: partsStep, materials: materialsStep, details: detailsStep, lamps: lampsStep, extras: extrasStep, looks: looksStep, finish: finishStep}[step]());
   $('panel').scrollTop = top;
   if (home) { shown = ''; Viewer.clear(); return; }
   stage();
@@ -124,7 +124,7 @@ const busy = () => !$('job').hidden && $('job').querySelector('progress');
 
 // ------------------------------------------------------------------ the 3D view of each step
 const stage = guard(async () => {
-  const c = P.converted, body = step === 'lamps' || step === 'extras' || step === 'finish';
+  const c = P.converted, body = step === 'lamps' || step === 'extras' || step === 'looks' || step === 'finish';
   const want = body ? (c ? 'body' : '') : 'view', id = want && want + P.dir + (body ? JSON.stringify(c.materials) + c.scale : '');
   tools();
   if (id !== shown) {
@@ -150,7 +150,7 @@ function restyle() {
     const d = {'-y': [0, 0, 1], '+y': [0, 0, -1], y: [0, 0, -1], '+x': [1, 0, 0], x: [1, 0, 0], '-x': [-1, 0, 0]}[P.doc.source.front], L = Math.abs(d[0]) * s.x + Math.abs(d[2]) * s.z;
     if (!b.isEmpty()) marks.push(Viewer.pointer([m.x + d[0] * L * 0.2, b.max.y + s.y * 0.12, m.z + d[2] * L * 0.2], d, L * 0.45, 0xff7a00));
   }
-  if (step === 'lamps' || step === 'extras' || step === 'finish') {
+  if (step === 'lamps' || step === 'extras' || step === 'looks' || step === 'finish') {
     const c = P.converted;
     if (c) for (const w of wheelPlaces(roles)) marks.push(Viewer.tyre(w.at, w.r, w.w, w.out, !!P.app.wheel));
     if (step === 'lamps') P.lamps.forEach((l, i) => {
@@ -173,7 +173,7 @@ function restyle() {
 /* The four wheels as the 3D view has them: {at, r (radius), w (width), out (the way the wheel's face looks)}. */
 function wheelPlaces(roles) {
   const c = P.converted, a = P.app.axles;
-  if (step === 'lamps' || step === 'extras' || step === 'finish') return c ? ['fl', 'fr', 'rl', 'rr'].map(k => ({at: c.hubs_gltf[k], r: c.tyre_radius_m[k], w: c.tyre_width_m[k], out: [k[1] === 'l' ? 1 : -1, 0, 0]})) : [];
+  if (step === 'lamps' || step === 'extras' || step === 'looks' || step === 'finish') return c ? ['fl', 'fr', 'rl', 'rr'].map(k => ({at: c.hubs_gltf[k], r: c.tyre_radius_m[k], w: c.tyre_width_m[k], out: [k[1] === 'l' ? 1 : -1, 0, 0]})) : [];
   const d = {'-y': [0, 0, 1], '+y': [0, 0, -1], y: [0, 0, -1], '+x': [1, 0, 0], x: [1, 0, 0], '-x': [-1, 0, 0]}[P.doc.source.front];
   if (!d) return [];
   const left = [d[2], 0, -d[0]], put = (x, y, z) => [left[0] * x + d[0] * z, y, left[2] * x + d[2] * z];
@@ -184,7 +184,7 @@ function wheelPlaces(roles) {
   return [[1, 1], [-1, 1], [1, 0], [-1, 0]].map(([s, f]) => ({at: put(s > 0 ? x[1] - r * 0.35 : x[0] + r * 0.35, b.min.y + r, f ? z[1] - r : z[0] + r), r, w: r * 0.7, out: left.map(v => v * s)}));
 }
 function tools() {
-  const views = step === 'lamps' || step === 'extras' || step === 'finish' || !P.doc.source.front ? 0 : {'-y': 0, '+y': Math.PI, y: Math.PI, '+x': Math.PI / 2, x: Math.PI / 2, '-x': -Math.PI / 2}[P.doc.source.front];
+  const views = step === 'lamps' || step === 'extras' || step === 'looks' || step === 'finish' || !P.doc.source.front ? 0 : {'-y': 0, '+y': Math.PI, y: Math.PI, '+x': Math.PI / 2, x: Math.PI / 2, '-x': -Math.PI / 2}[P.doc.source.front];
   fill($('stage-tools'), [button('Front', () => Viewer.look(views, 0.12)), button('Side', () => Viewer.look(views + Math.PI / 2, 0.12)), button('Back', () => Viewer.look(views + Math.PI, 0.12)), button('Fit', Viewer.fit),
     step === 'parts' || step === 'materials' ? button('Model\'s own look', e => { ownLook = !ownLook; e.target.classList.toggle('on', ownLook); restyle(); }, ownLook ? 'on' : '') : null,
     (step === 'parts' || step === 'materials') ? button('Hide selected', () => { selectedParts().forEach(n => hidden.add(n)); chosen.clear(); render(); }, '', {id: 'b-hide'}) : null,
@@ -476,7 +476,9 @@ function extrasStep() {
   const slide = (label, k, min, max, step) => el('label', {class: 'f'}, `${label}: ${haze[k]}`, el('input', {type: 'range', min, max, step, value: haze[k], onchange: e => puff({[k]: +e.target.value})}));
   const named = {black: '#000000', gray: '#808080', white: '#ffffff'};
   return [el('h1', {}, 'Sound and smoke'), el('p', {}, 'Both are optional. Without sounds of your own the car has its donor\'s.'), todo('extras'),
-    el('h2', {}, 'Engine sound'), soft('Short recordings, each held at steady revs. The game blends them as the revs rise. Put the revs at the end of the file\'s name (exhaust_03000.wav), or type them in. Five or more loops from idle to the highest revs sound best. Both games play these.'),
+    el('h2', {}, 'Engine sound of another car'), soft('Any car on your discs can lend its engine sound. Listen to it first.', s.engine || s.exhaust ? ' Your own loops below are used instead, as long as they are there.' : ''),
+    [['gt3r', 'GT3'], ['gt4r', 'GT4']].map(([g, name]) => { const x = P.app.sound_like[g]; return [el('div', {class: 'row'}, el('span', {class: 'wide'}, `${name}: ${x ? x.name : 'as the donor car'}`), button(x ? 'Change…' : 'Choose…', () => soundDialog(g, name)), x ? button('As the donor', guard(async () => { await saving; P = await call('sound_like', {game: g}); render(); }), 'quiet') : null), x && x.warn ? el('p', {class: 'warn'}, x.warn) : null]; }),
+    el('h2', {}, 'Your own engine sound'), soft('Short recordings, each held at steady revs. The game blends them as the revs rise. Put the revs at the end of the file\'s name (exhaust_03000.wav), or type them in. Five or more loops from idle to the highest revs sound best. Both games play these.'),
     loops('engine', 'Engine'), loops('exhaust', 'Exhaust'),
     s.engine || s.exhaust ? [el('label', {class: 'f'}, `Blend each loop's end into its start: ${s.fade ?? 40} ms (0 for loops that already repeat cleanly)`, el('input', {type: 'range', min: 0, max: 200, step: 5, value: s.fade ?? 40, onchange: e => setSound({fade: +e.target.value})})),
       el('div', {class: 'row'}, button(made ? 'Made. Listen above' : 'Make them and listen', () => run('sounds'), made ? '' : 'main', {disabled: busy() || made !== false}))] : null,
@@ -490,7 +492,53 @@ function extrasStep() {
         named[haze.color] ? null : el('label', {class: 'f'}, 'Its colour', el('input', {type: 'color', value: haze.color, onchange: e => puff({color: e.target.value})})),
         slide('How thick', 'amount', 0, 4, 0.1), slide('Off the throttle', 'idle', 0, 1, 0.02), slide('Size of the puffs', 'size', 0.25, 3, 0.05)),
       el('label', {class: 'f'}, 'Percent of smoke at which revs, if you want your own rule', el('input', {value: haze.rpm, placeholder: '1400:0 1500:25 3000:80 3400:100', onchange: e => puff({rpm: e.target.value})}))] : null,
-    next('finish')].flat(3);
+    next('looks')].flat(4);
+}
+async function soundDialog(game, name) {
+  await saving;
+  let cars;
+  try { cars = (await call('donors', {game})).cars; } catch (e) { return toast(e.message); }
+  const body = el('tbody'), search = el('input', {placeholder: 'Search by name, maker or year', oninput: () => list()}), player = el('audio', {controls: true}), playing = soft('Press Listen beside a car.');
+  const list = () => { const w = search.value.toLowerCase().split(/\s+/).filter(Boolean);
+    body.replaceChildren(...cars.filter(c => w.every(x => `${c.maker} ${c.name} ${c.year} ${c.label}`.toLowerCase().includes(x))).slice(0, 80).map(c => el('tr', {}, el('td', {}, c.name), el('td', {}, c.year || ''), el('td', {class: 'n'}, c.hp ? c.hp + ' PS' : ''),
+      el('td', {}, button('Listen', guard(async () => { await call('sound_like', {game, label: c.label}); player.src = file('listen'); playing.textContent = c.name; player.play(); }))),
+      el('td', {}, button('Use', guard(async () => { P = await call('sound_like', {game, label: c.label, name: c.name, use: true}); $('dialog').close(); render(); })))))); };
+  list();
+  dialog(`Engine sound from ${name}`, [search, el('div', {class: 'list', style: 'margin-top:10px;max-height:46vh'}, el('table', {}, body)), playing, player]);
+  $('dialog').addEventListener('close', () => player.pause(), {once: true});
+  search.focus();
+}
+
+// ------------------------------------------------------------------ 6 liveries and body kits
+const setLooks = guard(async (body, redraw = true) => { await saving; P = await call('looks', body); if (redraw) render(); });
+const PICTURES = ['.png', '.jpg', '.jpeg', '.tga', '.webp', '.bmp'];
+let pictureFrom = '', allTextures = false;
+function looksStep() {
+  const rows = P.app.liveries, T = P.textures, paints = Object.keys(P.doc.paints || {}).map((n, i) => [i, n]), title = el('input', {placeholder: 'Works 75', maxlength: 40}), kit = el('input', {placeholder: 'Kit B', maxlength: 24});
+  const tail = n => n.replace(/^(body|part)-/, '').replace(/-[0-9a-f]{16}\.png$/, ''), same = (a, b) => a === b || tail(a) === tail(b);
+  const livery = x => { const set = more => setLooks({livery: x.key, ...more}), used = t => Object.entries(x.pictures).find(([k]) => same(k, t.file));
+    const shown = T.filter(t => t.paint || allTextures || used(t));
+    return el('div', {class: 'box'}, el('div', {class: 'fields'}, el('label', {class: 'f'}, 'Name in the dealer', el('input', {value: x.name, maxlength: 40, onchange: e => set({name: e.target.value})})), el('label', {class: 'f'}, 'Made by', el('input', {value: x.author || '', onchange: e => set({author: e.target.value})})),
+        el('label', {class: 'f'}, 'Paint under it', pick(paints, x.paint || 0, v => set({paint: +v}))), el('label', {class: 'f'}, 'Colours of its button', el('input', {value: x.chip || '', placeholder: 'found by the game', onchange: e => set({chip: e.target.value})}))),
+      T.length ? el('div', {class: 'textures'}, shown.map(t => { const u = used(t); return el('div', {}, el('img', {src: file('texture/' + encodeURIComponent(t.file)), alt: t.name, loading: 'lazy'}), el('span', {class: 'name', title: t.name}, t.name), u ? el('span', {class: 'good name', title: u[1]}, u[1].split('/').pop()) : null,
+        el('div', {class: 'row'}, button(u ? 'Change…' : 'Painted picture…', () => browse({types: PICTURES, start: pictureFrom, title: 'Choose the painted picture', done: f => { pictureFrom = f; set({pictures: {[t.file]: f}}); }})), u ? button('Remove', () => set({pictures: {[t.file]: null}}), 'quiet') : null)); })) : null,
+      el('div', {class: 'row'}, button('Remove this livery', () => set({remove: true}), 'quiet'))); };
+  return [el('h1', {}, 'Liveries and body kits'), el('p', {}, 'Both are optional. GT4 R-Spec shows them in the dealer as one car: liveries beside the paints, and a choice of body kits.'), todo('looks'),
+    el('h2', {}, 'Liveries'), soft('A livery is painted on the pictures of the car\'s textures. GT3 Revisited and GT4 Revisited know liveries too, but do not sell them in their dealers.'),
+    el('div', {class: 'row'}, button(T.length ? 'Read the textures again' : 'Get the textures', () => run('textures'), T.length || !P.zips.length ? '' : 'main', {disabled: busy() || !P.zips.length}), T.length ? button('Open their folder', guard(() => call('show', {what: 'textures'}))) : null),
+    !P.zips.length ? soft('Make the mods once first (Finish), then come back here.') : T.length ? soft('Copy a picture out of the folder, paint on the copy in any paint program, and choose it below. The "guides" folder shows which part of the car lies where. Keep the shape of the picture. It may be two or four times as large.') : null,
+    rows.map(livery),
+    T.length ? [el('label', {class: 'tick'}, el('input', {type: 'checkbox', checked: allTextures, onchange: e => { allTextures = e.target.checked; render(); }}), ' Show all textures, not only those with paint'),
+      el('div', {class: 'row'}, el('div', {class: 'wide'}, title), button('Add a livery', () => setLooks({add: title.value})))] : null,
+    el('h2', {}, 'Body kits'),
+    P.app.kit_of ? [el('p', {}, `This car is a body kit of ${P.app.kit_of.title}.`), el('div', {class: 'row'}, button('Open the main car', () => openCar(P.app.kit_of.dir), '', {disabled: busy()}))] : [
+      soft('The same car with other body parts, wheels or figures. Each kit is a car project of its own, and goes into this car\'s mod. In GT3 Revisited and GT4 Revisited every kit is a car of its own in the dealer.'),
+      P.kits.length ? [el('div', {class: 'list'}, P.kits.map((k, i) => el('div', {class: 'item kit'}, el('input', {value: k.name, maxlength: 24, 'aria-label': 'Name of the kit', onchange: e => setLooks({kits: P.app.kits.map((x, n) => n === i ? {...x, name: e.target.value} : x)})}), el('span', {class: k.state === 'ready' ? 'good' : 'soft'}, k.state), button('Open', () => openCar(k.dir), '', {disabled: busy()}), button('Take out', () => setLooks({kits: P.app.kits.filter((_, n) => n !== i)}), 'quiet')))),
+        el('label', {class: 'f'}, 'What the car without a kit is called', el('input', {value: P.app.stock_name || '', maxlength: 24, placeholder: 'Stock', onchange: e => setLooks({stock_name: e.target.value})}))] : null,
+      el('div', {class: 'row'}, el('div', {class: 'wide'}, kit), button('Start a new kit', () => setLooks({start_kit: kit.value}))),
+      soft('A new kit starts as a copy of this car. Open it, mark the parts it does not have as Remove, or change its wheels and figures. "Make the mods" here also makes the kits that need it.'),
+      el('div', {class: 'row'}, button('Add a finished car as a kit…', () => browse({types: 'dir', start: P.dir + '/..', title: 'Choose the car project', done: d => setLooks({kits: [...P.app.kits, {dir: d, name: ''}]})})))],
+    next('finish')].flat(4);
 }
 
 // ------------------------------------------------------------------ the torque curve calculator

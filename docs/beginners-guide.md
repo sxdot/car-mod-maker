@@ -10,7 +10,7 @@ waiting is done by the computer: about ten minutes in total on an ordinary lapto
 
 **On this page:** [Get ready](#1-get-ready) · [Start a car](#2-start-a-car) · [Wheels](#3-wheels) ·
 [Materials](#4-materials) · [Details](#5-details) · [Lamps and exhaust](#6-lamps-and-exhaust) ·
-[Sound and smoke](#7-sound-and-smoke-optional) · [Finish](#8-finish) · [When something is wrong](#when-something-is-wrong)
+[Sound and smoke](#7-sound-and-smoke-optional) · [Liveries and body kits](#8-liveries-and-body-kits-optional) · [Finish](#9-finish) · [When something is wrong](#when-something-is-wrong)
 
 ## 1. Get ready
 
@@ -172,7 +172,32 @@ Skip this step for your first car. It then sounds like its donor.
 Later you can add your own engine recordings here, and smoke for GT4 R-Spec. The
 [main guide](../README.md#sound-and-smoke) explains what each game can play.
 
-## 8. Finish
+**Another car's engine sound.** The easy way: press **Choose…** beside GT3 or GT4, look for a car, press **Listen**, and then
+**Use**. If your donor car has no turbo, choose a sound without one too, or the exhaust may stay silent.
+
+## 8. Liveries and body kits (optional)
+
+GT4 R-Spec shows both in the dealer as part of one car: liveries are listed after its paints, and a bar above the cars changes the body kit.
+GT3 Revisited and GT4 Revisited do not sell liveries in the dealer, and list every kit as a car of its own.
+
+![One car in the R-Spec dealer, with a choice of body kits](guide/kits.jpg)
+
+**Liveries**
+
+1. Make the mods once in **Finish**, then come back and press **Get the textures**.
+2. Press **Open their folder**. Copy the picture you want to paint, and paint on the copy.
+3. Type a name, press **Add a livery**, and choose your picture under the texture it belongs to.
+4. Make the mods again.
+
+**Body kits**
+
+1. Type a name such as `Kit B` and press **Start a new kit**. The app makes a copy of your car as a project of its own.
+2. Press **Open** beside it. Mark parts it does not have as **Remove**, give it other wheels, or change its figures.
+3. Go back with **Open the main car**, and make the mods there. This also makes the kits, so it takes longer.
+
+If the kit is a different 3D model, make it as a car of its own first. Then press **Add a finished car as a kit…** in the main car.
+
+## 9. Finish
 
 Press **Make the mods**. The app takes the dealer pictures, packs one ZIP for each game, and checks both with the games' own
 tools. You want to see **Both game tools accept the mods**.

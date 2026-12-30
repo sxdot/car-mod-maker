@@ -13,7 +13,7 @@ import tomllib
 from pathlib import Path
 
 from . import project as pj
-from . import lampfit, settings, site
+from . import lampfit, looks, settings, site
 from . import sounds as snd
 
 FROZEN = getattr(sys, 'frozen', False)
@@ -202,8 +202,51 @@ class Job:
         (d / 'key').write_text(snd.key(s, p.dir))
 
     def packed(self):
-        if any(self.project.app['sounds'].get(k) for k in (*snd.LOOPS, *snd.EFFECTS)):
-            snd.pack(self.project)
+        p = self.project
+        if any(p.app['sounds'].get(k) for k in (*snd.LOOPS, *snd.EFFECTS)):
+            snd.pack(p)
+        if p.app['liveries']:
+            self.do_textures()
+            lost = looks.add_liveries(p)
+            if lost:
+                raise Failed(' '.join(lost))
+        if p.app['kits']:
+            try:
+                looks.add_kits(p, [(pj.Project(k['dir']), k['name']) for k in p.app['kits']])
+            except ValueError as e:
+                raise Failed(f'The kits do not go together: {e}.') from e
+        if p.app['liveries'] or p.app['kits']:
+            looks.zip_again(p)
+
+    def do_textures(self):
+        """The car's textures as pictures to paint on. gt3tool reads them from the packed GT3 mod."""
+        p, s = self.project, settings.load()
+        missing = settings.problems(s)
+        if 'gt3tool' in missing or 'iso3' in missing or not s['gt3tool'] or not s['iso3']:
+            raise Failed('Liveries need the GT3 tool and the GT3 disc. Choose them in Settings.')
+        if not (p.dir / 'gt3r' / p.doc['project']['mod']).is_dir():
+            raise Failed('Make the mods once first. Then the app can show the textures.')
+        d = p.dir / 'work/livery-template'
+        shutil.rmtree(d, ignore_errors=True)
+        code, out = self.run([*nice(), s['gt3tool'], 'livery-template', s['iso3'], 'mod:' + p.doc['project']['label'], d, '--scale=1', f'--mods={p.dir / "gt3r"}'],
+                             'Reading the textures of the car', must=False)
+        if code or not looks.template(p):
+            raise Failed('The textures could not be read. The messages say why.')
+
+    def make_kits(self):
+        """Every body kit that is not made yet, one after another."""
+        main = self.project
+        for k in main.app['kits']:
+            kit = pj.Project(k['dir'])
+            if not kit.built():
+                self.lines.append(f'== Body kit: {k["name"]}')
+                self.project = kit
+                try:
+                    self.do_build()
+                except Failed as e:
+                    raise Failed(f'{k["name"]}: {e}') from e
+                finally:
+                    self.project = main
 
     def view3d(self, split, step):
         self.blender(VIEW, step, split)
@@ -255,7 +298,8 @@ class Job:
 
     def do_build(self):
         p = self.project
-        self._ready(p, ('parts', 'materials', 'details', 'extras'))
+        self._ready(p, ('parts', 'materials', 'details', 'extras', 'looks'))
+        self.make_kits()
         if p.app['sounds'] and p.sounds_made() is False:
             self.do_sounds()
         c = p.converted()
@@ -288,6 +332,7 @@ class Job:
         (p.dir / 'work/result.json').write_text(json.dumps(dict(
             ok=ok, skipped=skipped, notes=notes, check=out[-60:],
             warnings=[x.strip() for x in out if re.search(r'\bwarn|\berror|not loaded|\bfail', x, re.I)][:20]), indent=1), encoding='utf-8')
+        (p.dir / 'work/built.json').write_text(json.dumps(dict(key=looks.built_key(p))), encoding='utf-8')
         self.step = 'Finished'
 
     def do_shots(self):

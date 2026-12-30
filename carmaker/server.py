@@ -10,14 +10,14 @@ import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, curves, donors, jobs, settings, site
+from . import __version__, curves, donors, jobs, looks, settings, site
 from . import project as pj
 
 WEB = jobs.ROOT / 'carmaker' / 'web'
 TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png',
-         '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml'}
+         '.glb': 'model/gltf-binary', '.svg': 'image/svg+xml', '.wav': 'audio/wav'}
 
 
 class App:
@@ -99,9 +99,9 @@ class App:
 
     def start(self, q):
         self._idle()
-        if q.get('kind') not in ('read', 'split', 'wheel', 'convert', 'lamps', 'sounds', 'build', 'shots', 'upload'):
+        if q.get('kind') not in ('read', 'split', 'wheel', 'convert', 'lamps', 'sounds', 'textures', 'build', 'shots', 'upload'):
             raise pj.ProjectError('Unknown step.')
-        if q['kind'] not in ('shots', 'upload', 'sounds') and 'blender' in settings.problems(settings.load()):
+        if q['kind'] not in ('shots', 'upload', 'sounds', 'textures') and 'blender' in settings.problems(settings.load()):
             raise pj.ProjectError(settings.problems(settings.load())['blender'] + ' (Settings)')
         self.job = jobs.Job(q['kind'], self._open(), q.get('args')).start()
         return self.job.view()
@@ -130,6 +130,43 @@ class App:
         self._open().change_sounds(q)
         return self.project.view()
 
+    def sound_like(self, q):
+        """Another disc car's engine sound for this car: listen to it, use it, or go back to the donor's."""
+        p, s = self._open(), settings.load()
+        game = 'gt3r' if q.get('game') == 'gt3r' else 'gt4r'
+        if not q.get('label'):
+            self._idle()
+            p.app['sound_like'].pop(game, None); p.save()
+            return p.view()
+        wav = p.dir / 'work/listen.wav'
+        wav.parent.mkdir(exist_ok=True)
+        try:
+            got = donors.sound(game, s, str(q['label']), wav)
+            if not q.get('use'):
+                return got
+            self._idle()
+            row = dict(got, label=str(q['label']), name=pj.one_line(q.get('name') or q['label'])[:80], warn='')
+            donor = p.doc.get(game, {}).get('car', {}).get('donor')
+            try:
+                other = donors.sound(game, s, donor, wav)['turbo'] if donor else None
+            except donors.DonorError:
+                other = None
+            if None not in (other, row['turbo']) and other != row['turbo']:
+                row['warn'] = f'This engine has {"a" if row["turbo"] else "no"} turbo, and the donor car has {"one" if other else "none"}. The exhaust may then stay silent: listen in the game, or choose another.'
+            p.app['sound_like'][game] = row; p.save()
+            return p.view()
+        except donors.DonorError as x:
+            raise pj.ProjectError(str(x)) from x
+
+    def looks(self, q):
+        self._idle()
+        p = self._open()
+        if q.get('start_kit'):
+            p.start_kit(q['start_kit'])
+        else:
+            p.change_looks(q)
+        return p.view()
+
     def curve(self, q):
         self._open()
         return curves.look(self.project.doc, q)
@@ -148,7 +185,7 @@ class App:
 
     def show(self, q):
         """Open the finished ZIPs' folder, or the project's, in the file manager."""
-        d = self._open().dir / ('dist' if q.get('what') == 'dist' else '.')
+        d = self._open().dir / {'dist': 'dist', 'textures': 'work/livery-template'}.get(q.get('what'), '.')
         if os.name == 'nt':
             os.startfile(d)
         else:
@@ -171,8 +208,8 @@ class App:
             raise pj.ProjectError('Wait for the running step to finish, or stop it first.')
 
 
-CALLS = ('state', 'settings', 'browse', 'new', 'open', 'close', 'change', 'start', 'progress', 'stop', 'donors', 'account', 'sounds', 'curve', 'show', 'quit')
-FILES = {'view': 'work/view.glb', 'body': None, 'rim': None, 'wheel': 'work/wheel.glb', 'sheet': 'work/pictures/sheet.png'}
+CALLS = ('state', 'settings', 'browse', 'new', 'open', 'close', 'change', 'start', 'progress', 'stop', 'donors', 'account', 'sounds', 'sound_like', 'looks', 'curve', 'show', 'quit')
+FILES = {'view': 'work/view.glb', 'body': None, 'rim': None, 'wheel': 'work/wheel.glb', 'sheet': 'work/pictures/sheet.png', 'listen': 'work/listen.wav'}
 
 
 def handler(app):
@@ -208,7 +245,7 @@ def handler(app):
             if u.path.startswith('/file/'):
                 if not self._key(parse_qs(u.query).get('key', [''])[0]):
                     return self._send(403, {'error': 'not allowed'})
-                return self._file(u.path[6:])
+                return self._file(unquote(u.path[6:]))
             name = 'index.html' if u.path == '/' else u.path[1:]
             if name not in {f.name for f in WEB.iterdir()}:
                 return self._send(404, {'error': 'not found'})
@@ -218,6 +255,8 @@ def handler(app):
             p = app.project
             if p and what in p.pictures():
                 return self._send(200, p.pictures()[what].read_bytes(), 'image/png')
+            if p and what.startswith('texture/') and what[8:] in looks.template(p):
+                return self._send(200, looks.template(p)[what[8:]].read_bytes(), 'image/png')
             if p and what in ('sound-engine', 'sound-exhaust') and (p.dir / 'work/sounds' / f'{what[6:]}.wav').is_file():
                 return self._send(200, (p.dir / 'work/sounds' / f'{what[6:]}.wav').read_bytes(), 'audio/wav')
             if not p or what not in FILES:

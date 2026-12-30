@@ -47,8 +47,10 @@ It opens in a window of its own (Edge or Chrome) or in your browser. Open **Sett
    The **torque curve calculator** shows the engine's curve. Drag its points, or type in a dyno sheet's torque or power.
 4. **Lamps, exhaust.** Convert the body, then check the lamps the app found and add missing ones by clicking on them.
    Place the exhaust pipes the same way, one or a pair, and choose where they point.
-5. **Sound, smoke** (optional). Your own engine and exhaust loops, other sounds, and exhaust smoke. See below.
-6. **Finish.** Makes the dealer pictures and both ZIPs, and checks them with the game tools. From here you can also take
+5. **Sound, smoke** (optional). The engine sound of any car on your discs, or your own engine and exhaust loops, other sounds, and exhaust smoke. See below.
+6. **Liveries, kits** (optional). Painted liveries, and body kits in the same mod. GT4 R-Spec shows them in the dealer as
+   one car with paint jobs and a kit choice.
+7. **Finish.** Makes the dealer pictures and both ZIPs, and checks them with the game tools. From here you can also take
    screenshots in both games and upload to gtmods.site.
 
 Everything is saved as you go, in `CarMods` in your home folder unless you choose another place.
@@ -103,6 +105,7 @@ as `car.toml.before-app`, because comments are lost.
 | `carmaker/blender/split_wheels.py` | cuts one-piece wheels into tyre and rim |
 | `carmaker/arches.py` | finds the wheel arches of a model without wheels |
 | `carmaker/blender/own_wheels.py` | stand-in tyres, and rims from another model |
+| `carmaker/looks.py` | liveries and body kits, put into the packed mods |
 | `carmaker/lampfit.py` | brings found lamps out to their glass |
 | `carmaker/sounds.py`, `soundpack.py` | the engine sounds; `soundpack.py` is a copy from the R-Spec Sound Maker |
 | `carmaker/curves.py` | the torque curve calculator |
