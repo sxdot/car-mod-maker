@@ -460,6 +460,34 @@ class Looks(Temp):
             (m / 'cars' / f'{k["label"]}.ini').write_text(car, encoding='utf-8'); (m / 'mod.ini').write_text(f'[mod]\nname = {k["title"]}\n', encoding='utf-8'); (m / 'README.txt').write_text(k['title'], encoding='utf-8')
             (p.dir / 'dist' / f'x_{g.upper()}.zip').write_bytes(b'')
 
+    def test_a_dds_skin_loses_its_shine_map(self):
+        from PIL import Image
+        from carmaker import looks
+        f = self.tmp / 'Car Body.dds'
+        Image.new('RGBA', (16, 16), (200, 30, 30, 40)).save(f, 'DDS', pixel_format='DXT5')
+        to = looks.bring_picture(self.tmp / 'home', f, 'works')
+        self.assertEqual((to, looks.bring_picture(self.tmp / 'home', f, 'works')), ('liveries/works/car_body.png',) * 2)
+        with Image.open(self.tmp / 'home' / to) as im:
+            self.assertEqual((im.format, im.mode), ('PNG', 'RGB')); self.assertGreater(im.getpixel((3, 3))[0], 190)
+        for bad in (b'DDS ' + b'\0' * 200, f.read_bytes()[:140]):
+            f.write_bytes(bad)
+            with self.assertRaises(pj.ProjectError):
+                looks.bring_picture(self.tmp / 'home', f, 'works')
+
+    def test_paint_with_a_new_layout_is_told(self):
+        p = self.make()
+        mats = p.inspection['materials']
+        self.assertEqual(p.new_layouts(), [dict(material='carpaint', part=None, kept=False)])      # no picture in the model
+        mats['carpaint']['pictured'] = True
+        self.assertEqual(p.new_layouts(), [])
+        for pick, told in ((dict(role='paint', flat=True), 1), (dict(role='paint', color='#112233'), 1), (dict(role='livery', color='#112233'), 1), (dict(role='livery'), 0), (dict(role='plain', color='#112233'), 0)):
+            p.change({'materials': {'carpaint': pick}})
+            self.assertEqual([x['kept'] for x in p.new_layouts()], [True] * told, pick)
+        p.change({'only_part': {'shell': dict(role='paint', flat=True)}})
+        self.assertEqual(p.new_layouts(), [dict(material='carpaint', part='shell', kept=True)])
+        p.change({'parts': {'shell': 'delete'}})
+        self.assertEqual(p.new_layouts(), [])
+
     def test_a_livery_goes_into_both_mods(self):
         import zipfile
         from PIL import Image

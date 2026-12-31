@@ -465,6 +465,32 @@ class Project:
             out.append(row)
         return sorted(out, key=lambda r: -r['faces'])
 
+    def new_layouts(self):
+        """What will not keep the model's own texture layout, so that skins made for the model do not fit: [{material, part,
+        kept}]. Paint without a picture is laid out anew for its shading. kept: the model has a picture that could be kept."""
+        if not self.inspection:
+            return []
+        def lost(pick, info):
+            pictured, role = info.get('pictured', bool(info.get('textures'))), pick.get('role')
+            gone = pictured and (pick.get('color') or role == 'paint' and pick.get('flat'))
+            return role in ('paint', 'livery') and (gone or role == 'paint' and not pictured), bool(pictured)
+        mats, out = self.inspection['materials'], []
+        own = {p: x for p, x in self.app['only_part'].items() if self.app['parts'].get(p) != 'rim'}
+        on = {o['name']: o['mats'] for o in self.inspection['objects'] if self.app['parts'].get(o['name'], 'body') == 'body'}
+        for row in self.materials():
+            pick = row
+            if row['by'] == 'car.toml' and (rule := self._rule_for(next((p for p in row['parts'] if p in on), row['parts'][0]) + '/' + row['name'])):
+                pick = {**row, 'color': None if 'texture' in rule or not rule.get('drop_texture', True) else rule.get('color')}
+            yes, kept = lost(pick, mats[row['name']])
+            if yes and any(p in on and p not in own for p in row['parts']):
+                out.append(dict(material=row['name'], part=None, kept=kept))
+        for part, pick in own.items():
+            for m in on.get(part, []):
+                yes, kept = lost(pick, mats.get(m, {}))
+                if yes:
+                    out.append(dict(material=m, part=part, kept=kept))
+        return out
+
     def _rule(self, match, pick, info, suffix=''):
         role = pick.get('role', 'plain')
         rule_colour = pick.get('flat') or pick.get('color')
@@ -945,7 +971,7 @@ class Project:
         return dict(dir=str(self.dir), doc=self.doc, app={k: v for k, v in self.app.items() if k not in ('converted_with', 'base_materials')},
                     parts=[dict(name=o['name'], role=self.app['parts'].get(o['name'], 'body'), faces=o['faces'], mats=o['mats'])
                            for o in (self.inspection or {}).get('objects', [])],
-                    materials=self.materials(), lamps=self.lamp_list(), exhausts=self.exhausts(), hubs=self.hubs(), todo=self.todo(), converted=self.converted(),
+                    materials=self.materials(), new_layouts=self.new_layouts(), lamps=self.lamp_list(), exhausts=self.exhausts(), hubs=self.hubs(), todo=self.todo(), converted=self.converted(),
                     textures=looks.textures(self), kits=self.kit_rows(), shots=self.shots(), sounds_made=self.sounds_made(), uploads=self._json('work/uploads.json') or {}, imported=(self.dir / 'work/view.glb').is_file() and bool(self.inspection),
                     sheet=(self.dir / 'work/pictures/sheet.png').is_file(), result=self._json('work/result.json'),
                     zips=[dict(name=z.name, size=z.stat().st_size) for z in zips])

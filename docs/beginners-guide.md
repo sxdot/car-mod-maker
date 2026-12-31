@@ -102,6 +102,8 @@ Quick rules for your own car:
 
 - **Paint** is only what should change with the dealer's colours.
 - **Livery** is for bodies with stripes, numbers or sponsors in their picture.
+- Want to use skins made for the original model, such as Assetto Corsa's? Set the body to **Livery**, and do not tick
+  **Leave out its picture**. See [step 8](#8-liveries-and-body-kits-optional).
 - Not sure? **Plain** keeps the part as it looks in the model.
 
 ## 5. Details
@@ -189,10 +191,33 @@ GT3 Revisited and GT4 Revisited do not sell liveries in the dealer, and list eve
 3. Type a name, press **Add a livery**, and choose your picture under the texture it belongs to.
 4. Make the mods again.
 
+**Skins from Assetto Corsa**
+
+1. In **Materials**, click the body and set it to **Livery, decals**. If you see a warning there, press **Keep its picture**.
+   Paint without its picture gets a new texture layout, and no skin for the original model fits that.
+2. Make the mods, then press **Get the textures**, or **Read the textures again** if you did that before.
+3. Add a livery. Under the body's texture press **Painted picture…** and choose the skin's `.dds` file as it is.
+4. Do the same for its other pictures, such as the windows. Tick **Show all textures** if you do not see them.
+5. Make the mods again.
+
+Go by what the pictures show, because the file names differ from Assetto Corsa's. Do not rename the pictures in the folder. The
+skin must be for the same version of the car. If you turn a skin into a PNG yourself, save it without transparency, or it can
+look faint in the game.
+
 **A mod that is already made**
 
-You do not need its project. On the first page press **Import a mod (.zip)…**, choose the car that gets the liveries, and
-take them from other cars or paint your own. Then press **Make the mod**.
+You do not need its project, Blender or a disc, and the mod you import is not changed.
+
+1. On the first page press **Import a mod (.zip)…** and choose the mod.
+2. Choose the car that gets the liveries.
+3. Is each livery a car of its own now? Press **From this mod…** or **From another mod (.zip)…** and tick those cars. They must
+   have the same body. Look closely at any picture marked *May not fit: check it*.
+4. For a new livery, type a name, press **Add a livery** and choose your pictures.
+5. Under **Cars in the new mod**, untick the cars that are liveries now. Anyone who owns one loses it from the garage until the
+   old mod is back.
+6. Press **Make the mod**. The ZIP has the old name and takes the old mod's place when you install it.
+
+In GT4 R-Spec 1.2.0 or newer, buy the car new to see its liveries. They come after its paints.
 
 **Body kits**
 
@@ -239,7 +264,9 @@ copies of it.
 | The model has no wheels | Wheels: press **This model has no wheels**. |
 | The wheels are doubled, or a tyre does not turn | Wheels: a wheel part is still marked as body. |
 | The whole car, trim included, changes colour | Materials: something is Paint that should be Plain. |
-| The car never changes colour | Materials: set the body's material to **Paint**. If its colour is in its picture, tick **Leave out its picture**. |
+| The car never changes colour | Materials: set the body's material to **Paint**. If its colour is in its picture, tick **Leave out its picture**, but skins made for the original model will then not fit. |
+| A skin does not line up with the car | Materials: set the body to **Livery, decals** and press **Keep its picture** if you see it. Make the mods, read the textures again and choose the skin again. |
+| A livery looks faint | Its picture is partly see-through. Choose the `.dds` itself, or save the PNG without transparency. |
 | Windows are solid, or the grille has no holes | Materials: set the glass to **Glass**. For the grille, choose seen through **By its picture (holes, grilles)**. |
 | Lamps do not glow, or only from one side | Lamps: move them onto the glass and press **Face straight**. |
 | Lamps look white by day | Materials: give their glass a colour. |

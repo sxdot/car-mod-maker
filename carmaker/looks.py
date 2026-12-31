@@ -4,6 +4,7 @@ A livery is pictures laid over the car's own textures. The games know a texture 
 names come from gt3tool's livery template (both games use the same). A body kit is a car project of its own; its finished
 mod is put into the main car's, and [dealer] kit_of ties the two together."""
 import hashlib
+import io
 import json
 import re
 import shutil
@@ -55,20 +56,28 @@ def picture(src, like, to):
 
 
 def bring_picture(home, f, key):
-    """Copy a painted picture into the project's folder `home`. Gives its place there."""
+    """Copy a painted picture into the project's folder `home`. Gives its place there. A .dds, as Assetto Corsa's skins are,
+    becomes a PNG without its alpha: there that is how the paint shines, and the games would take it for see-through."""
     from PIL import Image
     from .project import ProjectError, slug
     f = Path(f).expanduser()
     try:
+        end, data = f.suffix.lower(), None
         with Image.open(f) as im:
-            im.verify()
-    except (OSError, ValueError, SyntaxError) as e:
+            if im.format == 'DDS':
+                out = io.BytesIO()
+                im.convert('RGB').save(out, 'PNG')
+                end, data = '.png', out.getvalue()
+            else:
+                im.verify()
+        data = data or f.read_bytes()
+    except (OSError, ValueError, SyntaxError, NotImplementedError, Image.DecompressionBombError) as e:
         raise ProjectError(f'{f.name} is not a picture the app can read. Save it as PNG.') from e
-    to, n = home / 'liveries' / key / (slug(f.stem, 60) + f.suffix.lower()), 2
-    while to.exists() and to.resolve() != f.resolve() and to.read_bytes() != f.read_bytes():
-        to = to.with_name(f'{slug(f.stem, 56)}_{n}{f.suffix.lower()}'); n += 1
+    to, n = home / 'liveries' / key / (slug(f.stem, 60) + end), 2
+    while to.exists() and to.resolve() != f.resolve() and to.read_bytes() != data:
+        to = to.with_name(f'{slug(f.stem, 56)}_{n}{end}'); n += 1
     if to.resolve() != f.resolve():
-        to.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(f, to)
+        to.parent.mkdir(parents=True, exist_ok=True); to.write_bytes(data)
     return to.relative_to(home).as_posix()
 
 

@@ -313,7 +313,7 @@ function materialsStep() {
   const m = P.materials.find(x => x.name === chosenMaterial), part = onlyPart && chosen.size === 1 ? [...chosen][0] : null, own = part ? P.app.only_part[part] : null;
   const now = part ? own || {role: 'plain'} : m;
   const put = patch => { const v = {role: now.role, alpha: now.alpha, color: now.color, flat: now.flat, ...patch}; change(part ? {only_part: {[part]: v}} : {materials: {[m.name]: v}}); };
-  const textured = part ? true : m && m.textured;
+  const textured = part ? true : m && m.textured, anew = P.new_layouts.find(x => x.kept && (part ? x.part === part : m && !x.part && x.material === m.name));
   return [
     el('h1', {}, 'What everything is made of'),
     el('p', {}, 'The first guesses come from the names in the model. Click the car and correct what is wrong.'),
@@ -328,7 +328,9 @@ function materialsStep() {
           ...(typeof now.alpha === 'number' && ![0.15, 0.3, 0.55, 0.8].includes(now.alpha) ? [[String(now.alpha), Math.round(now.alpha * 100) + '% solid']] : [])], String(now.alpha ?? ''), v => put({alpha: v === '' ? null : isNaN(v) ? v : +v}))) : null,
         (!part || own) && now.role !== 'paint' && now.role !== 'livery' ? el('div', {}, el('label', {class: 'f'}, 'Colour'), el('div', {class: 'row', style: 'margin-top:3px'}, el('input', {type: 'color', 'aria-label': 'Colour', value: now.color || '#808080', onchange: e => put({color: e.target.value})}), now.color ? button('As in the model', () => put({color: null})) : el('span', {class: 'soft'}, 'As in the model'))) : null),
       now.role === 'paint' && textured && (!part || own) ? el('label', {class: 'row'}, el('input', {type: 'checkbox', checked: !!now.flat, onchange: e => put({flat: e.target.checked})}), 'Leave out its picture, for clean paint') : null,
-      now.role === 'paint' && textured && !now.flat ? soft('Its picture is tinted with the dealer colour, so the picture should be white or grey. If the car has its colours in the picture, choose Livery.') : null,
+      anew ? el('div', {}, el('p', {class: 'warn'}, now.role === 'paint' ? 'This paint gets a new texture layout, because its picture is left out. Skins made for the original model, such as Assetto Corsa\'s, will not fit it.' : 'Its picture is left out, because it has a colour of its own. Skins will not show on it.'),
+        P.app.made_here || part || P.app.materials[m.name] ? el('div', {class: 'row'}, button('Keep its picture', () => put({flat: null, color: null}))) : null) : null,
+      now.role === 'paint' && textured && !now.flat && !anew ? soft('Its picture is tinted with the dealer colour, so the picture should be white or grey. If the car has its colours in the picture, choose Livery.') : null,
       part && own ? button('Follow its material again', () => change({only_part: {[part]: null}})) : null) : soft(onlyPart ? 'Click one part of the car.' : 'Nothing is chosen.'),
     el('h2', {}, `Materials (${P.materials.length})`),
     el('div', {class: 'list'}, P.materials.map(x => el('div', {class: 'item' + (x.name === chosenMaterial && !onlyPart ? ' on' : ''), onclick: e => { if (e.target.tagName === 'SELECT') return; onlyPart = false; chosen.clear(); chosenMaterial = x.name; render(); }},
@@ -516,7 +518,7 @@ async function soundDialog(game, name) {
 
 // ------------------------------------------------------------------ 6 liveries and body kits
 const setLooks = guard(async (body, redraw = true) => { await saving; P = await call('looks', body); if (redraw) render(); });
-const PICTURES = ['.png', '.jpg', '.jpeg', '.tga', '.webp', '.bmp'];
+const PICTURES = ['.png', '.dds', '.jpg', '.jpeg', '.tga', '.webp', '.bmp'];
 let pictureFrom = '', allTextures = false;
 /* Every texture with the picture that covers it. used(t): [texture, file] or nothing. src(t, used): the picture to show. */
 const textureGrid = (list, used, set, src, more = () => null) => el('div', {class: 'textures'}, list.map(t => { const u = used(t); return el('div', {}, el('img', {src: file(src(t, u)), alt: t.name, loading: 'lazy'}), el('span', {class: 'name', title: t.name}, t.name), u ? el('span', {class: 'good name', title: u[1]}, u[1].split('/').pop()) : null, more(t),
@@ -533,7 +535,8 @@ function looksStep() {
   return [el('h1', {}, 'Liveries and body kits'), el('p', {}, 'Both are optional. GT4 R-Spec shows them in the dealer as one car: liveries beside the paints, and a choice of body kits.'), todo('looks'),
     el('h2', {}, 'Liveries'), soft('A livery is painted on the pictures of the car\'s textures. GT3 Revisited and GT4 Revisited know liveries too, but do not sell them in their dealers.'),
     el('div', {class: 'row'}, button(T.length ? 'Read the textures again' : 'Get the textures', () => run('textures'), T.length || !P.zips.length ? '' : 'main', {disabled: busy() || !P.zips.length}), T.length ? button('Open their folder', guard(() => call('show', {what: 'textures'}))) : null),
-    !P.zips.length ? soft('Make the mods once first (Finish), then come back here.') : T.length ? soft('Copy a picture out of the folder, paint on the copy in any paint program, and choose it below. The "guides" folder shows which part of the car lies where. Keep the shape of the picture. It may be two or four times as large.') : null,
+    !P.zips.length ? soft('Make the mods once first (Finish), then come back here.') : T.length ? soft('Copy a picture out of the folder, paint on the copy in any paint program, and choose it below. The "guides" folder shows which part of the car lies where. Keep the shape of the picture. It may be two or four times as large. Assetto Corsa skins (.dds) can be chosen as they are: go by the picture, not the file name.') : null,
+    layoutNote(),
     rows.map(livery),
     T.length ? [el('label', {class: 'tick'}, el('input', {type: 'checkbox', checked: allTextures, onchange: e => { allTextures = e.target.checked; render(); }}), ' Show all textures, not only those with paint'),
       el('div', {class: 'row'}, el('div', {class: 'wide'}, title), button('Add a livery', () => setLooks({add: title.value})))] : null,
@@ -546,6 +549,14 @@ function looksStep() {
       soft('A new kit starts as a copy of this car. Open it, mark the parts it does not have as Remove, or change its wheels and figures. "Make the mods" here also makes the kits that need it.'),
       el('div', {class: 'row'}, button('Add a finished car as a kit…', () => browse({types: 'dir', start: P.dir + '/..', title: 'Choose the car project', done: d => setLooks({kits: [...P.app.kits, {dir: d, name: ''}]})})))],
     next('finish')].flat(4);
+}
+
+/* Said where liveries are made: which paint has a texture layout of the app's own. */
+function layoutNote() {
+  const names = x => [...new Set(x.map(a => a.part || a.material))], list = n => n.slice(0, 4).join(', ') + (n.length > 4 ? ` and ${n.length - 4} more` : '');
+  const lost = names(P.new_layouts.filter(x => x.kept)), none = names(P.new_layouts.filter(x => !x.kept));
+  return [lost.length ? [el('p', {class: 'warn'}, `Skins made for the original model will not fit on ${list(lost)}: its picture is left out in Materials. To use such skins, keep the picture there, make the mods again, and then read the textures again.`), el('div', {class: 'row'}, button('Go to Materials', () => { const x = P.new_layouts.find(a => a.kept); onlyPart = !!x.part; chosen.clear(); if (x.part) chosen.add(x.part); chosenMaterial = x.part ? null : x.material; go('materials'); }))] : null,
+    none.length ? soft(`${list(none)} has no picture in the model, so the app made a texture layout for it. Paint on the pictures from the folder: skins made for the original model will not fit there.`) : null];
 }
 
 // ------------------------------------------------------------------ a finished mod that gets liveries
@@ -573,7 +584,7 @@ function modPage() {
       soft('For the same car made again and again as separate cars, one for each livery. The app takes their pictures and lays them on this car.'),
       el('div', {class: 'row'}, M.cars.length > 1 ? button('From this mod…', () => takeDialog(car), '', off) : null, button('From another mod (.zip)…', () => browse({types: ['.zip'], start: pictureFrom, title: 'Choose the mod with the livery', done: f => { pictureFrom = f; takeDialog(car, f); }}), '', off),
         button('From a mod\'s folder…', () => browse({types: 'dir', start: pictureFrom, title: 'Choose the mod\'s folder', done: f => { pictureFrom = f; takeDialog(car, f); }}), 'quiet', off)),
-      el('h2', {}, 'Or paint one yourself'), soft('Copy a picture out of the folder, paint on the copy, and choose it below. It may be two or four times as large.'),
+      el('h2', {}, 'Or paint one yourself'), soft('Copy a picture out of the folder, paint on the copy, and choose it below. It may be two or four times as large. Skins in .dds files can be chosen as they are.'),
       el('div', {class: 'row'}, el('div', {class: 'wide'}, title), button('Add a livery', () => setMod({car: car.label, add: title.value})), button('Open the pictures\' folder', guard(() => call('show', {what: 'textures', car: car.label})), 'quiet')),
       el('h2', {}, `Liveries (${mine.length})`), mine.map(livery),
       mine.length ? el('label', {class: 'tick'}, el('input', {type: 'checkbox', checked: allTextures, onchange: e => { allTextures = e.target.checked; render(); }}), ' Show all textures, not only those of the body') : soft('None yet.')],
