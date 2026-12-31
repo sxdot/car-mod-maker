@@ -39,7 +39,10 @@ def leave_out(sc):
 def load(src, kn5):
     ext = src.suffix.lower()
     if ext == '.blend':
-        bpy.ops.wm.open_mainfile(filepath=str(src)); return
+        bpy.ops.wm.open_mainfile(filepath=str(src))
+        sys.path.insert(0, kn5)
+        import apply_modifiers
+        apply_modifiers.run(); return
     bpy.ops.wm.read_factory_settings(use_empty=True)
     if ext in ('.glb', '.gltf'):
         bpy.ops.import_scene.gltf(filepath=str(src))

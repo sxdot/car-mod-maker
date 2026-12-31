@@ -25,6 +25,9 @@ elif ext == '.kn5':  # Assetto Corsa
     kn5_source.load(src)
 elif ext == '.blend':
     bpy.ops.wm.open_mainfile(filepath=str(src))
+    sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+    import apply_modifiers
+    apply_modifiers.run()
 else:
     raise SystemExit(f'carkit: {ext} not supported (glb, gltf, fbx, obj, dae, kn5, blend)')
 sc = bpy.context.scene

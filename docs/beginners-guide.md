@@ -98,6 +98,12 @@ lamps, but the headlamps must not change:
 3. Click each yellow part and set it to **Tail or brake lamp**.
 4. Untick the box, and press **Show hidden** above the car.
 
+**Hiding things** makes it easier to reach what lies behind them. It only changes the view, never the mod:
+
+- Click the eye beside a part or material in the list to hide it or show it again.
+- Choose something on the car and press **Hide selected** (or the H key). **Show only selected** (Shift+H) hides all the rest.
+- **Show hidden** (Alt+H) brings everything back.
+
 Quick rules for your own car:
 
 - **Paint** is only what should change with the dealer's colours.
@@ -271,6 +277,7 @@ copies of it.
 | Lamps do not glow, or only from one side | Lamps: move them onto the glass and press **Face straight**. |
 | Lamps look white by day | Materials: give their glass a colour. |
 | GT4 does not take pictures | Settings: GT4 Revisited needs the original disc, GT4 R-Spec needs a Spec II disc. |
+| A part is there twice, or parts show up that are hidden in Blender | A `.blend` comes in with everything in it. Wheels: mark what you do not want as **Remove**. |
 | A step stops with an error | Press **Messages** at the bottom. The last lines say what went wrong. |
 
 Still stuck? [Open an issue](https://github.com/sxdot/car-mod-maker/issues) with a picture of the screen and those last lines.

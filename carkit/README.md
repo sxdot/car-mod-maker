@@ -200,6 +200,7 @@ carkit.py                    the command line
 torquecurve.py               engine curves from real figures
 blender/inspect_model.py     import, list, four views
 blender/kn5_source.py       Assetto Corsa .kn5 import, used by inspect
+blender/apply_modifiers.py   what a .blend's modifiers make, put into its meshes
 blender/prepare_body.py      convert: frame, scale, wheels, rim, materials, textures, AO bake, export
 blender/render_pictures.py   studio, cut-out and side renders for the pictures
 ```

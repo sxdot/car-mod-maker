@@ -57,3 +57,5 @@ table.gears{width:100%;font-size:13.5px;margin:10px 0}table.gears td,table.gears
 .fields>*{min-width:0}.fields .row{margin:0;flex-wrap:nowrap}.row>.name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .textures{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.textures>div{min-width:0}.textures img{width:100%;aspect-ratio:1;object-fit:contain;background:var(--bg);border:1px solid var(--line);border-radius:6px;display:block}.textures .name{display:block;font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.textures .row{margin:4px 0}
 .item.kit{flex-wrap:wrap}.item.kit input{flex:1 1 100%!important}.item.kit>span{flex:1}
+.item.two{padding:0 4px 0 0}.item .pickrow{display:flex;align-items:center;gap:8px;flex:1!important;min-width:0;padding:5px 9px;border:0;background:none;text-align:left}
+.eye{display:flex;padding:3px 5px}.eye.off{color:var(--soft);opacity:.65}.item:has(.eye.off) .name{color:var(--soft)}

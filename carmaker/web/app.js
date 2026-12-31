@@ -5,7 +5,7 @@ const PARTS = [['body', 'Body', '#9aa5b1'], ['tyre', 'Tyre', '#2b2f36'], ['rim',
 const ROLES = [['paint', 'Paint (dealer colours)', '#2f7fd6'], ['livery', 'Livery, decals', '#d667b5'], ['glass', 'Glass', '#62c3d9'], ['chrome', 'Chrome, metal', '#d0d5da'],
   ['head', 'Headlamp', '#ffe27a'], ['tail', 'Tail or brake lamp', '#e2382c'], ['drl', 'Running light', '#ffffff'], ['plain', 'Plain (trim, interior)', '#6b7480']];
 const LAMPS = [['head', 'Headlamp', '#ffd84d'], ['rear', 'Tail and brake lamp', '#ff2a1a'], ['tail', 'Tail lamp only', '#ff6a5a'], ['brake', 'Brake lamp only', '#b80f00'], ['drl', 'Running light', '#ffffff']];
-let S = null, P = null, M = null, modCar = null, step = 'parts', chosen = new Set(), chosenMaterial = null, onlyPart = false, hidden = new Set(), ownLook = false;
+let S = null, P = null, M = null, modCar = null, step = 'parts', chosen = new Set(), chosenMaterial = null, onlyPart = false, hidden = new Set(), ownLook = false, drawn = '', bodyOpen = null;
 let pipeAt = -1, pipeTool = null, lampAt = -1, lampTool = null, shown = '', timer = null, jobLines = [], jobNext = 0;
 
 function el(tag, props = {}, ...kids) {
@@ -63,8 +63,10 @@ function render() {
   steps();
   const home = !P || !P.imported;
   document.body.classList.toggle('home', home);
-  const top = $('panel').scrollTop;
+  const top = $('panel').scrollTop, lists = () => [...$('panel').querySelectorAll('.list')], was = lists().map(x => x.scrollTop), same = drawn === step;
+  drawn = step;
   fill($('panel'), home ? (P ? reading() : M ? modPage() : start()) : {parts: partsStep, materials: materialsStep, details: detailsStep, lamps: lampsStep, extras: extrasStep, looks: looksStep, finish: finishStep}[step]());
+  if (same) lists().forEach((x, i) => { x.scrollTop = was[i] || 0; });      // a click in a long list leaves it where it was
   $('panel').scrollTop = top;
   if (home) { shown = ''; Viewer.clear(); return; }
   stage();
@@ -73,7 +75,7 @@ function render() {
 function start() {
   const trouble = Object.keys(S.problems), title = el('input', {placeholder: 'Volkswagen Golf GTI 1992', maxLength: 60});
   const src = el('input', {placeholder: 'A .glb, .gltf, .fbx, .obj, .dae, .kn5 or .blend file, or a .zip'});
-  const make = guard(async () => { take(await call('new', {title: title.value, source: src.value})); step = 'parts'; chosen.clear(); render(); watch(); });
+  const make = guard(async () => { take(await call('new', {title: title.value, source: src.value})); step = 'parts'; bodyOpen = null; chosen.clear(); hidden.clear(); render(); watch(); });
   return [
     el('h1', {}, 'Make a car mod from a 3D model'),
     el('p', {}, 'You point at the wheels, paint and lamps on the car, fill in its real figures, and get a mod for GT3 Revisited and one for GT4 Revisited.'),
@@ -93,7 +95,7 @@ function start() {
     el('div', {class: 'row'}, button('Open another folder…', () => browse({types: 'dir', start: S.settings.projects, title: 'Choose a car project', done: openCar}))),
     soft('Projects made with carkit (a folder with a car.toml) open too.')];
 }
-const openCar = guard(async path => { take(await call('open', {path})); step = 'parts'; modCar = null; chosen.clear(); hidden.clear(); render(); if (P && !P.imported) run('read'); });
+const openCar = guard(async path => { take(await call('open', {path})); step = 'parts'; modCar = bodyOpen = null; chosen.clear(); hidden.clear(); render(); if (P && !P.imported) run('read'); });
 const importMod = guard(async source => { toast('Unpacking the mod…'); take(await call('import_mod', {source})); $('toast').hidden = true; modCar = null; render(); watch(); });
 
 function reading() {
@@ -145,9 +147,9 @@ function restyle() {
   if (!P || !P.imported) return;
   const roles = Object.fromEntries(P.parts.map(p => [p.name, p.role]));
   const replaced = n => P.app.axles ? ['tyre', 'rim', 'wheel'].includes(roles[n]) : !!P.app.wheel && ['rim', 'wheel'].includes(roles[n]);     // these make way for other wheels
-  if (step === 'parts' || step === 'details') Viewer.paint(u => ({color: ownLook || step === 'details' ? null : colourOf(PARTS, roles[u.part] || 'body'), on: step === 'parts' && chosen.has(u.part), show: !hidden.has(u.part) && !(step === 'details' && (roles[u.part] === 'delete' || replaced(u.part))), see: roles[u.part] === 'delete' ? 0.35 : replaced(u.part) ? 0.12 : 0}));
+  if (step === 'parts' || step === 'details') Viewer.paint(u => ({color: ownLook || step === 'details' ? null : colourOf(PARTS, roles[u.part] || 'body'), on: step === 'parts' && chosen.has(u.part), show: !isHidden(u.part, u.material) && !(step === 'details' && (roles[u.part] === 'delete' || replaced(u.part))), see: roles[u.part] === 'delete' ? 0.35 : replaced(u.part) ? 0.12 : 0}));
   else if (step === 'materials') Viewer.paint(u => { const r = materialPick(u.material, u.part).role;
-    return {color: ownLook ? null : colourOf(ROLES, r), see: r === 'glass' ? 0.4 : 0, on: onlyPart ? chosen.has(u.part) : u.material === chosenMaterial, show: roles[u.part] !== 'delete' && !replaced(u.part) && !hidden.has(u.part)}; });
+    return {color: ownLook ? null : colourOf(ROLES, r), see: r === 'glass' ? 0.4 : 0, on: onlyPart ? chosen.has(u.part) : u.material === chosenMaterial, show: roles[u.part] !== 'delete' && !replaced(u.part) && !isHidden(u.part, u.material)}; });
   else Viewer.paint(() => ({color: null}));
   const marks = [];
   if (step === 'parts' && P.doc.source.front) {
@@ -192,12 +194,29 @@ function tools() {
   const views = step === 'lamps' || step === 'extras' || step === 'looks' || step === 'finish' || !P.doc.source.front ? 0 : {'-y': 0, '+y': Math.PI, y: Math.PI, '+x': Math.PI / 2, x: Math.PI / 2, '-x': -Math.PI / 2}[P.doc.source.front];
   fill($('stage-tools'), [button('Front', () => Viewer.look(views, 0.12)), button('Side', () => Viewer.look(views + Math.PI / 2, 0.12)), button('Back', () => Viewer.look(views + Math.PI, 0.12)), button('Fit', Viewer.fit),
     step === 'parts' || step === 'materials' ? button('Model\'s own look', e => { ownLook = !ownLook; e.target.classList.toggle('on', ownLook); restyle(); }, ownLook ? 'on' : '') : null,
-    (step === 'parts' || step === 'materials') ? button('Hide selected', () => { selectedParts().forEach(n => hidden.add(n)); chosen.clear(); render(); }, '', {id: 'b-hide'}) : null,
-    hidden.size ? button('Show hidden', () => { hidden.clear(); render(); }) : null]);
-  $('hint').textContent = {parts: 'Click a part to choose it. Ctrl+click adds more. Drag to turn, right-drag to move, scroll to zoom.', materials: 'Click the car to choose a material.', details: '', finish: '',
+    (step === 'parts' || step === 'materials') ? [button('Hide selected', hideChosen, '', {disabled: !chosenUnits().length, title: 'H'}), button('Show only selected', onlyChosen, '', {disabled: !chosenUnits().length, title: 'Shift+H'})] : null,
+    hidden.size ? button('Show hidden', showAll, 'on', {title: 'Alt+H'}) : null]);
+  $('hint').textContent = {parts: 'Click a part to choose it. Ctrl+click adds more. H hides it, Alt+H shows everything. Drag to turn, right-drag to move, scroll to zoom.', materials: 'Click the car to choose a material. H hides it, Alt+H shows everything.', details: '', finish: '',
     lamps: pipeTool ? 'Click the end of the exhaust pipe.' : lampTool ? 'Click the lamp on the car.' : 'Drag to turn, right-drag to move, scroll to zoom.'}[step];
 }
-const selectedParts = () => step === 'materials' && !onlyPart ? (P.materials.find(m => m.name === chosenMaterial) || {parts: []}).parts : [...chosen];
+/* What is hidden in the 3D view, by part and material: one object can have many materials. It changes nothing in the mod. */
+const unit = (part, material) => part + '\n' + material, isHidden = (part, material) => hidden.has(unit(part, material));
+const unitsOf = p => (p.mats.length ? p.mats : ['']).map(m => unit(p.name, m)), unitsWith = name => P.parts.filter(p => p.mats.includes(name)).map(p => unit(p.name, name));
+const chosenUnits = () => step === 'materials' && !onlyPart ? unitsWith(chosenMaterial) : P.parts.filter(p => chosen.has(p.name)).flatMap(unitsOf);
+function hideChosen() { chosenUnits().forEach(u => hidden.add(u)); chosen.clear(); chosenMaterial = null; render(); }
+function onlyChosen() { const keep = new Set(chosenUnits()); if (!keep.size) return; hidden = new Set(P.parts.flatMap(unitsOf).filter(u => !keep.has(u))); render(); }
+function showAll() { hidden.clear(); render(); }
+const EYE = '<svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M2 10s3-5 8-5 8 5 8 5-3 5-8 5-8-5-8-5z"/><circle cx="10" cy="10" r="2.4"/>';
+/* The eye at the end of a row in a list. */
+function eye(units, name) {
+  const off = units.length > 0 && units.every(u => hidden.has(u)), say = (off ? 'Show ' : 'Hide ') + name;
+  return el('button', {type: 'button', class: 'eye quiet' + (off ? ' off' : ''), title: say, 'aria-label': say, innerHTML: EYE + (off ? '<path d="M3 17L17 3"/>' : '') + '</svg>', onclick: e => { e.stopPropagation(); units.forEach(u => off ? hidden.delete(u) : hidden.add(u)); render(); }});
+}
+document.addEventListener('keydown', e => {
+  if (e.code !== 'KeyH' || e.ctrlKey || e.metaKey || !P || !P.imported || (step !== 'parts' && step !== 'materials') || $('dialog').open || e.target.closest('input:not([type=checkbox]), select, textarea')) return;
+  e.preventDefault();
+  if (e.altKey) showAll(); else if (!chosenUnits().length) toast('Click a part of the car first.'); else if (e.shiftKey) onlyChosen(); else hideChosen();
+});
 Viewer.onpick = (hit, more) => {
   if (!P || !P.imported) return;
   if (step === 'parts' || (step === 'materials' && onlyPart)) {
@@ -235,7 +254,7 @@ function partsStep() {
     !P.app.axles && !none ? el('details', {}, el('summary', {}, 'The wheels of this model are no good?'), soft('Plain stand-in wheels can take their place. The marked wheel parts then come off.'), button('Use stand-in wheels', () => change({axles: 'guess'}))) : null,
     el('h2', {}, `Wheel parts and removed parts (${wheels.length})`),
     partList(wheels, 'None yet.'),
-    el('details', {open: P.parts.length < 30}, el('summary', {}, `Body parts (${P.parts.length - wheels.length})`), partList(P.parts.filter(p => p.role === 'body'), 'None.')),
+    el('details', {open: bodyOpen ?? P.parts.length < 30, ontoggle: e => { if (e.target.isConnected) bodyOpen = e.target.open; }}, el('summary', {}, `Body parts (${P.parts.length - wheels.length})`), partList(P.parts.filter(p => p.role === 'body'), 'None.')),
     next('materials')];
 }
 /* A model without wheels: plain stand-ins show the app where the axles are. */
@@ -293,8 +312,8 @@ function shorten(names) {
   p = p.slice(0, Math.max(...['_', ' ', ':', '.', '|', '/'].map(c => p.lastIndexOf(c))) + 1);
   return p.length > 6 ? n => '…' + n.slice(p.length) : n => n;
 }
-const partList = (rows, none) => rows.length ? el('div', {class: 'list'}, rows.slice(0, 600).map(p => el('button', {type: 'button', class: 'item' + (chosen.has(p.name) ? ' on' : ''), title: p.name, onclick: e => { if (!(e.ctrlKey || e.metaKey || e.shiftKey)) chosen.clear(); chosen.has(p.name) ? chosen.delete(p.name) : chosen.add(p.name); render(); }},
-  el('i', {class: 'dot', style: `background:${colourOf(PARTS, p.role)}`}), el('span', {class: 'name'}, shorten(P.parts.map(x => x.name))(p.name))))) : soft(none);
+const partList = (rows, none) => rows.length ? el('div', {class: 'list'}, rows.slice(0, 600).map(p => el('div', {class: 'item two' + (chosen.has(p.name) ? ' on' : '')}, el('button', {type: 'button', class: 'pickrow', title: p.name, onclick: e => { if (!(e.ctrlKey || e.metaKey || e.shiftKey)) chosen.clear(); chosen.has(p.name) ? chosen.delete(p.name) : chosen.add(p.name); render(); }},
+  el('i', {class: 'dot', style: `background:${colourOf(PARTS, p.role)}`}), el('span', {class: 'name'}, shorten(P.parts.map(x => x.name))(p.name))), eye(unitsOf(p), p.name)))) : soft(none);
 function alike() {
   const box = {};
   for (const m of Viewer.parts()) (box[m.userData.part] ||= new THREE.Box3()).union(m.geometry.boundingBox);
@@ -335,7 +354,7 @@ function materialsStep() {
     el('h2', {}, `Materials (${P.materials.length})`),
     el('div', {class: 'list'}, P.materials.map(x => el('div', {class: 'item' + (x.name === chosenMaterial && !onlyPart ? ' on' : ''), onclick: e => { if (e.target.tagName === 'SELECT') return; onlyPart = false; chosen.clear(); chosenMaterial = x.name; render(); }},
       el('i', {class: 'dot', style: `background:${colourOf(ROLES, x.role)}`}), el('span', {class: 'name', title: x.name}, shorten(P.materials.map(m => m.name))(x.name)),
-      pick(ROLES, x.role, v => { onlyPart = false; chosenMaterial = x.name; change({materials: {[x.name]: {role: v, alpha: x.alpha, color: x.color, flat: x.flat}}}); }, {'aria-label': 'What ' + x.name + ' is'})))),
+      pick(ROLES, x.role, v => { onlyPart = false; chosenMaterial = x.name; change({materials: {[x.name]: {role: v, alpha: x.alpha, color: x.color, flat: x.flat}}}); }, {'aria-label': 'What ' + x.name + ' is'}), eye(unitsWith(x.name), x.name)))),
     next('details')];
 }
 
