@@ -335,6 +335,27 @@ class Job:
         (p.dir / 'work/built.json').write_text(json.dumps(dict(key=looks.built_key(p))), encoding='utf-8')
         self.step = 'Finished'
 
+    # ------------------------------------------------------------------ a finished mod (finished.py): self.project is it
+    def _tell(self, what):
+        def tell(name):
+            self.step = f'{what}: {name}'
+            self.lines.append(f'== {self.step}')
+        return tell
+
+    def do_mod_read(self):
+        self.project.read(self._tell('Reading the textures'), lambda: self.stopped)
+
+    def do_mod_take(self):
+        q = self.args
+        said = self.project.take(q.get('car'), q.get('cars') or [], bool(q.get('other')), settings.load()['author'], self._tell('Taking the livery'), lambda: self.stopped)
+        self.lines += said
+        if said:
+            raise Failed(' '.join(said))
+
+    def do_mod_build(self):
+        self.step = 'Packing the mod'
+        self.lines.append(f'Made {self.project.build().name}')
+
     def do_shots(self):
         """Pictures from the games themselves, with a mods folder of their own: the person's games are left alone."""
         p, s = self.project, settings.load()

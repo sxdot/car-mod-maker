@@ -54,6 +54,24 @@ def picture(src, like, to):
         im.save(to)
 
 
+def bring_picture(home, f, key):
+    """Copy a painted picture into the project's folder `home`. Gives its place there."""
+    from PIL import Image
+    from .project import ProjectError, slug
+    f = Path(f).expanduser()
+    try:
+        with Image.open(f) as im:
+            im.verify()
+    except (OSError, ValueError, SyntaxError) as e:
+        raise ProjectError(f'{f.name} is not a picture the app can read. Save it as PNG.') from e
+    to, n = home / 'liveries' / key / (slug(f.stem, 60) + f.suffix.lower()), 2
+    while to.exists() and to.resolve() != f.resolve() and to.read_bytes() != f.read_bytes():
+        to = to.with_name(f'{slug(f.stem, 56)}_{n}{f.suffix.lower()}'); n += 1
+    if to.resolve() != f.resolve():
+        to.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(f, to)
+    return to.relative_to(home).as_posix()
+
+
 def ini(rows):
     return '\n'.join(['[livery]'] + [f'{k} = {v}' for k, v in rows if v not in (None, '')]) + '\n'
 

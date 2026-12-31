@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'carkit')]
-from carmaker import donors, guess, jobs, project as pj, server, tomlw
+from carmaker import donors, finished, glbtex, guess, jobs, project as pj, server, tomlw
 
 
 def part(name, lo, hi, *mats):
@@ -528,6 +528,161 @@ class Looks(Temp):
         self.assertEqual(pj.Project(p.dir).app['sound_like'], p.app['sound_like'])
         p.app['sounds'] = {'engine': [{'file': 'sounds/engine/a.wav', 'rpm': 1000}]}       # their own loops win
         self.assertNotIn('sound_id', p.car_toml().get('gt4r', {}).get('powertrain', {}))
+
+
+def png(im, **kw):
+    import io
+    b = io.BytesIO(); im.save(b, 'PNG', **kw)
+    return b.getvalue()
+
+
+def body_glb(pictures, uvs, materials=None):
+    """A .glb with one square for each picture (None: no texture), each at its own place on it."""
+    doc = dict(asset={'version': '2.0'}, scene=0, scenes=[{'nodes': [0]}], nodes=[{'mesh': 0}], buffers=[{}], bufferViews=[], accessors=[], images=[], textures=[], materials=[],
+               meshes=[{'primitives': []}])
+    data = b''
+
+    def view(b):
+        nonlocal data
+        data += b'\0' * (-len(data) % 4)
+        doc['bufferViews'].append(dict(buffer=0, byteOffset=len(data), byteLength=len(b))); data += b
+        return len(doc['bufferViews']) - 1
+
+    def floats(rows, kind):
+        doc['accessors'].append(dict(bufferView=view(b''.join(struct.pack(f'<{len(r)}f', *r) for r in rows)), componentType=5126, type=kind, count=len(rows)))
+        return len(doc['accessors']) - 1
+    for i, (pic, uv) in enumerate(zip(pictures, uvs)):
+        mat = dict(name=(materials or {}).get(i, f'livery{i}'), pbrMetallicRoughness={})
+        if pic:
+            doc['images'].append(dict(name=pic[0], mimeType='image/png', bufferView=view(pic[1]))); doc['textures'].append(dict(source=len(doc['images']) - 1))
+            mat['pbrMetallicRoughness']['baseColorTexture'] = dict(index=len(doc['textures']) - 1)
+        doc['materials'].append(mat)
+        doc['meshes'][0]['primitives'].append(dict(material=i, attributes=dict(POSITION=floats([(u, v, i) for u, v in uv], 'VEC3'), TEXCOORD_0=floats(uv, 'VEC2'))))
+    doc['buffers'][0]['byteLength'] = len(data)
+    j = json.dumps(doc).encode(); j += b' ' * (-len(j) % 4); data += b'\0' * (-len(data) % 4)
+    return struct.pack('<4sIIII', b'glTF', 2, 28 + len(j) + len(data), len(j), 0x4E4F534A) + j + struct.pack('<II', len(data), 0x004E4942) + data
+
+
+class FinishedMods(Temp):
+    """A mod that was made elsewhere, and gets liveries."""
+    BODY = [(x / 40 + a, y / 40 + b) for x in range(20) for y in range(20) for a, b in ((0, 0), (0.02, 0), (0, 0.02))]
+    TRIM = [(0.5 + u / 2, v) for u, v in BODY]
+
+    def picture(self, colour, size=(64, 32)):
+        from PIL import Image
+        im = Image.new('RGB', size, colour); im.putpixel((3, 5), (1, 2, 3))
+        return im
+
+    def car(self, mod, label, body, trim='#333333', names=('ute_skin.png', 'trim'), uvs=None, more=''):
+        root = self.tmp / 'src' / mod
+        for d in ('cars', 'models'):
+            (root / d).mkdir(parents=True, exist_ok=True)
+        (root / 'mod.ini').write_text('[mod]\nname = V8\n')
+        (root / 'cars' / f'{label}.ini').write_text(f'[car]\nlabel = {label}   ; its id\nname = {label} racer\ncategory = racing\n[model]\nfile = Models/{label}.glb\n{more}')
+        (root / 'models' / f'{label}.glb').write_bytes(body_glb([(names[0], png(self.picture(body))), (names[1], png(self.picture(trim, (16, 16))))], uvs or (self.BODY, self.TRIM)))
+        return root
+
+    def zip(self, name, *roots):
+        with zipfile.ZipFile(self.tmp / name, 'w') as z:
+            for r in dict.fromkeys(roots):
+                for f in r.rglob('*'):
+                    if f.is_file():
+                        z.write(f, f'{r.name}/{f.relative_to(r).as_posix()}')
+        return self.tmp / name
+
+    def open(self, *cars):
+        m = finished.Finished.create(self.tmp / 'projects', self.zip('V8 Pack (final).zip', *cars)); m.read()
+        return m
+
+    def test_keys_are_the_games_own(self):
+        import numpy as np
+        # by hand from texture_pack.cpp's key_of: one white and one half-clear red texel
+        self.assertEqual(glbtex.key_of(np.full((1, 1, 4), 255, 'u1')), self.slow(1, 1, [0xFFFFFFFF]))
+        self.assertEqual(glbtex.key_of(np.array([[[255, 0, 0, 128], [1, 2, 3, 4]]], 'u1')), self.slow(2, 1, [0x800000FF, 0x04030201]))
+
+    @staticmethod
+    def slow(w, h, texels):
+        m = 2 ** 64; k = 14695981039346656037
+        for x in [w, h] + texels:
+            k = (k ^ x) * 1099511628211 % m
+        k = (k ^ k // 2 ** 30) * 0xBF58476D1CE4E5B9 % m; k = (k ^ k // 2 ** 27) * 0x94D049BB133111EB % m
+        return '%016x' % (k ^ k // 2 ** 31)
+
+    def test_pictures_as_the_games_decode_them(self):
+        from PIL import Image
+        im = self.picture('#ff0000')
+        rows, _ = glbtex.textures(body_glb([('a', png(im)), ('b', png(im.convert('RGBA'))), ('c', png(im.quantize(8)))], [self.BODY] * 3))
+        self.assertEqual(len(rows), 1)      # the same pixels are the same texture, however they are stored
+        rows, _ = glbtex.textures(body_glb([('a', png(im, transparency=(255, 0, 0)))], [self.BODY]))
+        self.assertEqual(int(rows[0]['alpha'].min()), 255)      # the games take a clear colour from palettes only
+        rows, foreign = glbtex.textures(body_glb([None, None], [self.BODY] * 2, {0: 'CarPaint', 1: 'trim'}), '#102030')
+        self.assertEqual([(r['name'], r['paint'], r['blank'], r['pixels'][0, 0].tolist()) for r in rows], [('CarPaint', True, True, [16, 32, 48])])
+        with self.assertRaises(glbtex.GlbError):
+            glbtex.textures(body_glb([('a', png(Image.new('I;16', (4, 4))))], [self.BODY]))
+        good = body_glb([('a', png(im))], [self.BODY])
+        for bad in (b'', b'glTF', good[:-40], good.replace(b'"VEC2"', b'"VEC9"'), good.replace(b'"count": 1200', b'"count": 9999')):
+            with self.assertRaises(glbtex.GlbError):
+                glbtex.textures(bad)
+
+    def test_other_cars_become_liveries(self):
+        from PIL import Image
+        # the same car again, saved under other names; and one whose body is laid out in another way
+        m = self.open(self.car('v8', 'ute_1', '#ff0000'), self.car('v8', 'ute_2', '#0000ff', names=('tex_0', 'x')), self.car('v8', 'van', '#00ff00', names=('a', 'b'), uvs=(self.TRIM[:30], self.TRIM[:30])))
+        self.assertEqual([m.app['game'], m.app['zip'], len(m.app['textures']['ute_1']['files'])], ['gt4r', 'V8 Pack (final).zip', 2])
+        said = m.take('ute_1', ['ute_2', 'van'], False, 'Ann')
+        self.assertIn('laid out differently', said[0])
+        x, = m.app['liveries']
+        self.assertEqual((x['name'], len(x['pictures']), x['doubt'], x['author']), ('ute_2 racer', 1, [], 'Ann'))     # the trim is the same on both
+        with self.assertRaises(pj.ProjectError):
+            m.change({'left_out': ['ute_1']})
+        m.change({'left_out': ['ute_2'], 'livery': x['key'], 'name': 'Blue 2', 'chip': '#0000ff'})
+        with zipfile.ZipFile(m.build()) as z:
+            names = z.namelist()
+            self.assertEqual({n for n in names if n.endswith(('.glb', 'mod.ini')) or '/cars/' in n}, {'v8/mod.ini', 'v8/cars/ute_1.ini', 'v8/cars/van.ini', 'v8/models/ute_1.glb', 'v8/models/van.glb'})
+            at = 'v8/liveries/ute_1_ute_2_racer/'
+            self.assertEqual(z.read(at + 'livery.ini').decode(), '[livery]\nname = Blue 2\nauthor = Ann\nmodel = ute_1\npaint = 0\nchip = #0000ff\n')
+            pic = next(n for n in names if n.startswith(at) and n.endswith('.png'))
+            key = next(t['key'] for t in glbtex.textures(z.read('v8/models/ute_1.glb'))[0] if t['name'] == 'ute_skin.png')
+            self.assertTrue(pic.endswith(f'-{key}.png'))
+            with z.open(pic) as f:
+                self.assertEqual(Image.open(f).convert('RGB').getpixel((9, 9)), (0, 0, 255))
+        self.assertTrue((m.dir / 'mod/v8/cars/ute_2.ini').is_file())      # the mod as it came is not touched
+        m.change({'game': 'gt3r'})
+        with zipfile.ZipFile(m.build()) as z:
+            self.assertIn('model = mod:ute_1\npaint = 0\n', z.read(at + 'livery.ini').decode()); self.assertNotIn(b'chip', z.read(at + 'livery.ini'))
+        # a built mod can be imported again: its livery is there and stays, and a new one does not take its folder
+        again = finished.Finished.create(self.tmp / 'projects', m.dir / 'dist/V8 Pack (final).zip'); again.read()
+        self.assertEqual(again.own_liveries('ute_1'), ['Blue 2'])
+        self.assertNotEqual(again.add('ute_1', 'ute 2 racer')['key'], 'ute_2_racer')
+
+    def test_from_another_mod_and_by_hand(self):
+        m = self.open(self.car('one', 'ute_1', '#ff0000'))
+        other = self.zip('other.zip', self.car('two', 'ute_9', '#ffff00'))
+        self.assertEqual([c['label'] for c in m.others(other)], ['ute_9'])
+        self.assertEqual(m.take('ute_1', ['ute_9'], True), [])
+        self.picture('#123456').save(self.tmp / 'mine.png')
+        tex = m.app['textures']['ute_1']['files'][0]['file']
+        m.change({'car': 'ute_1', 'add': 'By hand'})
+        self.assertIn('By hand', m.todo()[0])
+        with self.assertRaises(pj.ProjectError):
+            m.change({'livery': 'by_hand', 'pictures': {'../x.png': str(self.tmp / 'mine.png')}})
+        m.change({'livery': 'by_hand', 'pictures': {tex: str(self.tmp / 'mine.png')}})
+        m = finished.Finished(m.dir)
+        self.assertEqual((m.todo(), len(m.app['liveries'])), ([], 2))
+        m.build(); self.assertTrue(m.view()['zip']['fresh'])
+
+    def test_what_cannot_be_imported(self):
+        (self.tmp / 'x.zip').write_bytes(b'no'); (self.tmp / 'x.rar').write_bytes(b'no'); (self.tmp / 'empty').mkdir()
+        shell = self.car('shell', 'shell_1', '#ff0000'); (shell / 'cars/shell_1.ini').write_text('[car]\nlabel = shell_1\ndonor = x\n')
+        twice = [self.car(n, 'ute_1', '#ff0000') for n in ('gt3', 'gt4')]
+        for src, word in ((self.tmp / 'x.zip', 'opened'), (self.tmp / 'x.rar', '.zip'), (self.tmp / 'empty', 'cars'), (self.tmp, 'cars'), (self.zip('s.zip', shell), 'borrows'), (self.zip('t.zip', *twice), 'twice'), ('', 'Choose')):
+            with self.assertRaisesRegex(pj.ProjectError, word):
+                finished.Finished.create(self.tmp / 'projects', src)
+        self.assertEqual(list((self.tmp / 'projects').iterdir()) if (self.tmp / 'projects').exists() else [], [])
+        # a model outside the mod is not read
+        away = self.car('away', 'ute_1', '#ff0000'); (away / 'cars/ute_1.ini').write_text('[car]\nlabel = ute_1\n[model]\nfile = ../../../secret.glb\n')
+        with self.assertRaisesRegex(pj.ProjectError, 'missing'):
+            finished.Finished.create(self.tmp / 'projects', away)
 
 
 class Lamps(unittest.TestCase):

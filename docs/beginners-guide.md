@@ -189,6 +189,11 @@ GT3 Revisited and GT4 Revisited do not sell liveries in the dealer, and list eve
 3. Type a name, press **Add a livery**, and choose your picture under the texture it belongs to.
 4. Make the mods again.
 
+**A mod that is already made**
+
+You do not need its project. On the first page press **Import a mod (.zip)…**, choose the car that gets the liveries, and
+take them from other cars or paint your own. Then press **Make the mod**.
+
 **Body kits**
 
 1. Type a name such as `Kit B` and press **Start a new kit**. The app makes a copy of your car as a project of its own.

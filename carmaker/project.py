@@ -640,19 +640,7 @@ class Project:
         self.save()
 
     def _bring_picture(self, f, key):
-        from PIL import Image
-        f = Path(f).expanduser()
-        try:
-            with Image.open(f) as im:
-                im.verify()
-        except (OSError, ValueError, SyntaxError) as e:
-            raise ProjectError(f'{f.name} is not a picture the app can read. Save it as PNG.') from e
-        to, n = self.dir / 'liveries' / key / (slug(f.stem, 60) + f.suffix.lower()), 2
-        while to.exists() and to.resolve() != f.resolve() and to.read_bytes() != f.read_bytes():
-            to = to.with_name(f'{slug(f.stem, 56)}_{n}{f.suffix.lower()}'); n += 1
-        if to.resolve() != f.resolve():
-            to.parent.mkdir(parents=True, exist_ok=True); shutil.copy2(f, to)
-        return to.relative_to(self.dir).as_posix()
+        return looks.bring_picture(self.dir, f, key)
 
     def start_kit(self, name):
         """A copy of this car as a project of its own, to change its parts or figures: added to the kits here."""

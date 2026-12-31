@@ -5,7 +5,7 @@ const PARTS = [['body', 'Body', '#9aa5b1'], ['tyre', 'Tyre', '#2b2f36'], ['rim',
 const ROLES = [['paint', 'Paint (dealer colours)', '#2f7fd6'], ['livery', 'Livery, decals', '#d667b5'], ['glass', 'Glass', '#62c3d9'], ['chrome', 'Chrome, metal', '#d0d5da'],
   ['head', 'Headlamp', '#ffe27a'], ['tail', 'Tail or brake lamp', '#e2382c'], ['drl', 'Running light', '#ffffff'], ['plain', 'Plain (trim, interior)', '#6b7480']];
 const LAMPS = [['head', 'Headlamp', '#ffd84d'], ['rear', 'Tail and brake lamp', '#ff2a1a'], ['tail', 'Tail lamp only', '#ff6a5a'], ['brake', 'Brake lamp only', '#b80f00'], ['drl', 'Running light', '#ffffff']];
-let S = null, P = null, step = 'parts', chosen = new Set(), chosenMaterial = null, onlyPart = false, hidden = new Set(), ownLook = false;
+let S = null, P = null, M = null, modCar = null, step = 'parts', chosen = new Set(), chosenMaterial = null, onlyPart = false, hidden = new Set(), ownLook = false;
 let pipeAt = -1, pipeTool = null, lampAt = -1, lampTool = null, shown = '', timer = null, jobLines = [], jobNext = 0;
 
 function el(tag, props = {}, ...kids) {
@@ -45,11 +45,12 @@ const at = (o, path) => path.split('.').reduce((x, k) => x && x[k], o);
 const mb = n => n > 1e6 ? (n / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1024)) + ' KB';
 
 // ------------------------------------------------------------------ start, home
-async function refresh() { S = await call('state'); P = S.project; render(); if (S.job && S.job.state === 'running') watch(); }
+const take = s => { S = s; P = S.project; M = S.mod; };
+async function refresh() { take(await call('state')); render(); if (S.job && S.job.state === 'running') watch(); }
 
 function steps() {
-  $('title').textContent = P ? P.doc.project.title : 'Car Mod Maker';
-  $('b-home').hidden = !P;
+  $('title').textContent = P ? P.doc.project.title : M ? M.title : 'Car Mod Maker';
+  $('b-home').hidden = !P && !M;
   $('steps').replaceChildren(...(P && P.imported ? STEPS.map(([k, name], i) => {
     const must = (P.todo[k] || []).some(t => t[0]);
     return button('', () => go(k), step === k ? 'on' : '', {title: must ? name + ': something is still missing' : null, 'aria-current': step === k ? 'step' : null});
@@ -63,7 +64,7 @@ function render() {
   const home = !P || !P.imported;
   document.body.classList.toggle('home', home);
   const top = $('panel').scrollTop;
-  fill($('panel'), home ? (P ? reading() : start()) : {parts: partsStep, materials: materialsStep, details: detailsStep, lamps: lampsStep, extras: extrasStep, looks: looksStep, finish: finishStep}[step]());
+  fill($('panel'), home ? (P ? reading() : M ? modPage() : start()) : {parts: partsStep, materials: materialsStep, details: detailsStep, lamps: lampsStep, extras: extrasStep, looks: looksStep, finish: finishStep}[step]());
   $('panel').scrollTop = top;
   if (home) { shown = ''; Viewer.clear(); return; }
   stage();
@@ -72,7 +73,7 @@ function render() {
 function start() {
   const trouble = Object.keys(S.problems), title = el('input', {placeholder: 'Volkswagen Golf GTI 1992', maxLength: 60});
   const src = el('input', {placeholder: 'A .glb, .gltf, .fbx, .obj, .dae, .kn5 or .blend file, or a .zip'});
-  const make = guard(async () => { S = await call('new', {title: title.value, source: src.value}); P = S.project; step = 'parts'; chosen.clear(); render(); watch(); });
+  const make = guard(async () => { take(await call('new', {title: title.value, source: src.value})); step = 'parts'; chosen.clear(); render(); watch(); });
   return [
     el('h1', {}, 'Make a car mod from a 3D model'),
     el('p', {}, 'You point at the wheels, paint and lamps on the car, fill in its real figures, and get a mod for GT3 Revisited and one for GT4 Revisited.'),
@@ -84,12 +85,16 @@ function start() {
     ),
     soft('Only share a car if its model\'s licence allows it. Models taken from other games may not be shared.'),
     el('div', {class: 'row'}, button('Start', make, 'main', {disabled: !!S.problems.blender})),
+    el('h2', {}, 'Add liveries to a finished mod'),
+    soft('For a car mod that is already made, with this app or without it. Its cars stay as they are. This needs neither Blender nor a disc.'),
+    el('div', {class: 'row'}, button('Import a mod (.zip)…', () => browse({types: ['.zip'], start: '', title: 'Choose the finished mod', done: importMod})), button('Import its folder…', () => browse({types: 'dir', start: '', title: 'Choose the mod\'s folder', done: importMod}), 'quiet')),
     el('h2', {}, 'Open a car'),
     S.recent.length ? el('div', {class: 'list'}, S.recent.map(r => el('button', {class: 'item', title: r.path, onclick: () => openCar(r.path)}, el('span', {class: 'name'}, r.name)))) : soft('Cars you make are listed here.'),
     el('div', {class: 'row'}, button('Open another folder…', () => browse({types: 'dir', start: S.settings.projects, title: 'Choose a car project', done: openCar}))),
     soft('Projects made with carkit (a folder with a car.toml) open too.')];
 }
-const openCar = guard(async path => { S = await call('open', {path}); P = S.project; step = 'parts'; chosen.clear(); hidden.clear(); render(); if (!P.imported) run('read'); });
+const openCar = guard(async path => { take(await call('open', {path})); step = 'parts'; modCar = null; chosen.clear(); hidden.clear(); render(); if (P && !P.imported) run('read'); });
+const importMod = guard(async source => { toast('Unpacking the mod…'); take(await call('import_mod', {source})); $('toast').hidden = true; modCar = null; render(); watch(); });
 
 function reading() {
   return [el('h1', {}, P.doc.project.title), el('p', {}, 'The model has to be read before you can work on it.'),
@@ -513,6 +518,9 @@ async function soundDialog(game, name) {
 const setLooks = guard(async (body, redraw = true) => { await saving; P = await call('looks', body); if (redraw) render(); });
 const PICTURES = ['.png', '.jpg', '.jpeg', '.tga', '.webp', '.bmp'];
 let pictureFrom = '', allTextures = false;
+/* Every texture with the picture that covers it. used(t): [texture, file] or nothing. src(t, used): the picture to show. */
+const textureGrid = (list, used, set, src, more = () => null) => el('div', {class: 'textures'}, list.map(t => { const u = used(t); return el('div', {}, el('img', {src: file(src(t, u)), alt: t.name, loading: 'lazy'}), el('span', {class: 'name', title: t.name}, t.name), u ? el('span', {class: 'good name', title: u[1]}, u[1].split('/').pop()) : null, more(t),
+  el('div', {class: 'row'}, button(u ? 'Change…' : 'Painted picture…', () => browse({types: PICTURES, start: pictureFrom, title: 'Choose the painted picture', done: f => { pictureFrom = f; set({pictures: {[t.file]: f}}); }})), u ? button('Remove', () => set({pictures: {[t.file]: null}}), 'quiet') : null)); }));
 function looksStep() {
   const rows = P.app.liveries, T = P.textures, paints = Object.keys(P.doc.paints || {}).map((n, i) => [i, n]), title = el('input', {placeholder: 'Works 75', maxlength: 40}), kit = el('input', {placeholder: 'Kit B', maxlength: 24});
   const tail = n => n.replace(/^(body|part)-/, '').replace(/-[0-9a-f]{16}\.png$/, ''), same = (a, b) => a === b || tail(a) === tail(b);
@@ -520,8 +528,7 @@ function looksStep() {
     const shown = T.filter(t => t.paint || allTextures || used(t));
     return el('div', {class: 'box'}, el('div', {class: 'fields'}, el('label', {class: 'f'}, 'Name in the dealer', el('input', {value: x.name, maxlength: 40, onchange: e => set({name: e.target.value})})), el('label', {class: 'f'}, 'Made by', el('input', {value: x.author || '', onchange: e => set({author: e.target.value})})),
         el('label', {class: 'f'}, 'Paint under it', pick(paints, x.paint || 0, v => set({paint: +v}))), el('label', {class: 'f'}, 'Colours of its button', el('input', {value: x.chip || '', placeholder: 'found by the game', onchange: e => set({chip: e.target.value})}))),
-      T.length ? el('div', {class: 'textures'}, shown.map(t => { const u = used(t); return el('div', {}, el('img', {src: file('texture/' + encodeURIComponent(t.file)), alt: t.name, loading: 'lazy'}), el('span', {class: 'name', title: t.name}, t.name), u ? el('span', {class: 'good name', title: u[1]}, u[1].split('/').pop()) : null,
-        el('div', {class: 'row'}, button(u ? 'Change…' : 'Painted picture…', () => browse({types: PICTURES, start: pictureFrom, title: 'Choose the painted picture', done: f => { pictureFrom = f; set({pictures: {[t.file]: f}}); }})), u ? button('Remove', () => set({pictures: {[t.file]: null}}), 'quiet') : null)); })) : null,
+      T.length ? textureGrid(shown, used, set, t => 'texture/' + encodeURIComponent(t.file)) : null,
       el('div', {class: 'row'}, button('Remove this livery', () => set({remove: true}), 'quiet'))); };
   return [el('h1', {}, 'Liveries and body kits'), el('p', {}, 'Both are optional. GT4 R-Spec shows them in the dealer as one car: liveries beside the paints, and a choice of body kits.'), todo('looks'),
     el('h2', {}, 'Liveries'), soft('A livery is painted on the pictures of the car\'s textures. GT3 Revisited and GT4 Revisited know liveries too, but do not sell them in their dealers.'),
@@ -540,6 +547,55 @@ function looksStep() {
       el('div', {class: 'row'}, button('Add a finished car as a kit…', () => browse({types: 'dir', start: P.dir + '/..', title: 'Choose the car project', done: d => setLooks({kits: [...P.app.kits, {dir: d, name: ''}]})})))],
     next('finish')].flat(4);
 }
+
+// ------------------------------------------------------------------ a finished mod that gets liveries
+const setMod = guard(async body => { await saving; try { M = await call('mod_change', body); } finally { render(); } });
+function modPage() {
+  const car = M.cars.find(c => c.label === modCar) || M.cars.find(c => M.liveries.some(x => x.car === c.label)) || M.cars.find(c => !c.problem) || M.cars[0], T = car.textures, off = {disabled: busy()};
+  modCar = car.label;
+  const title = el('input', {placeholder: 'Works 75', maxLength: 40, 'aria-label': 'Name of the new livery'}), mine = M.liveries.filter(x => x.car === car.label);
+  const livery = x => { const set = more => setMod({livery: x.key, ...more}), used = t => Object.entries(x.pictures).find(([k]) => k === t.file);
+    return el('div', {class: 'box'},
+      el('div', {class: 'fields'}, el('label', {class: 'f'}, 'Name in the dealer', el('input', {value: x.name, maxLength: 40, onchange: e => set({name: e.target.value})})), el('label', {class: 'f'}, 'Made by', el('input', {value: x.author, onchange: e => set({author: e.target.value})})),
+        M.game === 'gt4r' ? el('label', {class: 'f full'}, 'Colours of its button', el('input', {value: x.chip, placeholder: 'found by the game, or such as #1E3A8A, #FFFFFF', onchange: e => set({chip: e.target.value})})) : null),
+      x.note ? el('p', {class: 'warn'}, x.note) : null,
+      textureGrid(T.filter(t => t.paint || allTextures || used(t)), used, set, (t, u) => u && !/\.tga$/i.test(u[1]) ? `mod-livery/${x.key}/${encodeURIComponent(t.file)}` : `mod-texture/${car.label}/${encodeURIComponent(t.file)}`,
+        t => x.doubt.includes(t.file) ? el('span', {class: 'warn name'}, 'May not fit: check it') : null),
+      el('div', {class: 'row'}, button('Remove this livery', () => set({remove: true}), 'quiet'))); };
+  const stay = c => !M.left_out.includes(c.label);
+  return [el('h1', {}, M.title), el('p', {}, 'Liveries go into this mod as paint jobs of one car. GT4 R-Spec 1.2.0 or newer lists them after the car\'s paints when it is bought new.'),
+    el('label', {class: 'f'}, 'This mod is for', pick([['gt4r', 'GT4 (R-Spec, GT4 Revisited)'], ['gt3r', 'GT3 Revisited']], M.game, v => setMod({game: v}))),
+    M.cars.length > 1 ? el('label', {class: 'f', style: 'margin-top:10px'}, 'The car that gets the liveries', pick(M.cars.map(c => [c.label, c.name + (c.problem ? ' (cannot be used)' : '')]), car.label, v => { modCar = v; render(); })) : null,
+    !M.read ? [soft('The textures have not been read yet.'), el('div', {class: 'row'}, button('Read the textures', () => run('mod_read'), 'main', off))] : car.problem ? el('p', {class: 'bad'}, car.problem) : [
+      car.note ? el('p', {class: 'warn'}, car.note) : null,
+      car.own.length ? soft('Already in the mod, and kept: ' + car.own.join(', ') + '.') : null,
+      el('h2', {}, 'Take liveries from other cars'),
+      soft('For the same car made again and again as separate cars, one for each livery. The app takes their pictures and lays them on this car.'),
+      el('div', {class: 'row'}, M.cars.length > 1 ? button('From this mod…', () => takeDialog(car), '', off) : null, button('From another mod (.zip)…', () => browse({types: ['.zip'], start: pictureFrom, title: 'Choose the mod with the livery', done: f => { pictureFrom = f; takeDialog(car, f); }}), '', off),
+        button('From a mod\'s folder…', () => browse({types: 'dir', start: pictureFrom, title: 'Choose the mod\'s folder', done: f => { pictureFrom = f; takeDialog(car, f); }}), 'quiet', off)),
+      el('h2', {}, 'Or paint one yourself'), soft('Copy a picture out of the folder, paint on the copy, and choose it below. It may be two or four times as large.'),
+      el('div', {class: 'row'}, el('div', {class: 'wide'}, title), button('Add a livery', () => setMod({car: car.label, add: title.value})), button('Open the pictures\' folder', guard(() => call('show', {what: 'textures', car: car.label})), 'quiet')),
+      el('h2', {}, `Liveries (${mine.length})`), mine.map(livery),
+      mine.length ? el('label', {class: 'tick'}, el('input', {type: 'checkbox', checked: allTextures, onchange: e => { allTextures = e.target.checked; render(); }}), ' Show all textures, not only those of the body') : soft('None yet.')],
+    M.cars.length > 1 ? el('details', {open: M.left_out.length > 0}, el('summary', {}, 'Cars in the new mod'), soft('A car that is a livery now can be left out. Anyone who has it in a saved game loses it there until the old mod is back.'),
+      M.cars.map(c => el('label', {class: 'tick'}, el('input', {type: 'checkbox', checked: stay(c), onchange: e => setMod({left_out: e.target.checked ? M.left_out.filter(l => l !== c.label) : [...M.left_out, c.label]})}), ' ' + c.name))) : null,
+    el('h2', {}, 'Make the mod'), M.todo.length ? el('ul', {class: 'todo'}, M.todo.map(t => el('li', {class: 'bad'}, t))) : null,
+    el('div', {class: 'row'}, button(M.zip ? 'Make it again' : 'Make the mod', () => run('mod_build'), 'main', {disabled: busy() || M.todo.length > 0})),
+    M.zip ? [el('div', {class: 'list'}, el('div', {class: 'item'}, el('span', {class: 'name'}, M.zip.name), el('span', {class: 'soft'}, mb(M.zip.size)))), M.zip.fresh ? null : el('p', {class: 'warn'}, 'You changed something after this was made. Make it again.'),
+      el('div', {class: 'row'}, button('Open its folder', guard(() => call('show', {what: 'dist'})))), soft('It has the name of the mod you imported and takes its place when you install it. Look at every livery in the game before you share it.')] : null,
+    soft('Only share it if the car\'s maker allows it.')].flat(4);
+}
+const takeDialog = guard(async (car, path) => {
+  await saving;
+  if (path) dialog('Take liveries', soft('Unpacking the mod…'));
+  let cars;
+  try { cars = (await call('mod_others', {path})).cars.filter(c => path || c.label !== car.label); } catch (e) { $('dialog').close(); throw e; }
+  const rows = cars.map(c => [c, el('input', {type: 'checkbox', checked: !c.problem && cars.length < 2, disabled: !!c.problem})]);
+  dialog('Take liveries', [el('p', {}, `Each car you choose becomes a livery of ${car.name}. Choose only cars with the same body.`),
+    rows.length > 1 ? el('div', {class: 'row'}, button('Choose all', () => rows.forEach(([c, b]) => b.checked = !c.problem))) : null,
+    rows.map(([c, box]) => el('label', {class: 'tick'}, box, ' ' + c.name, c.problem ? el('span', {class: 'soft'}, ' ' + c.problem) : '')),
+    el('div', {class: 'row'}, button('Take them', () => { const want = rows.filter(r => r[1].checked).map(r => r[0].label); if (!want.length) return toast('Choose at least one car.'); $('dialog').close(); run('mod_take', {car: car.label, cars: want, other: !!path}); }, 'main'))].filter(Boolean).flat(2));
+});
 
 // ------------------------------------------------------------------ the torque curve calculator
 const curveDialog = guard(async (ask = {}) => {
@@ -655,13 +711,13 @@ const settingsDialog = guard(async () => {
   S = {...S, ...(await call('settings'))};
   const rows = [['blender', 'Blender\'s program file', null], ['gt3tool', 'gt3tool, from GT3 Revisited\'s bin folder', null], ['gt4tool', 'gt4tool, from GT4 Revisited\'s bin folder', null],
     ['gt3r', 'GT3 Revisited itself, for screenshots', null], ['gt4r', 'GT4 Revisited itself, for screenshots', null], ['iso3', 'Gran Turismo 3 disc image', ['.iso', '.chd', '.bin']], ['iso4', 'Gran Turismo 4 disc image', ['.iso', '.chd', '.bin']], ['projects', 'Folder for new cars', 'dir']];
-  const save = async (k, v) => { try { S = {...S, ...(await call('settings', {[k]: v}))}; settingsDialog(); if (!P) render(); } catch (e) { toast(e.message); } };
+  const save = async (k, v) => { try { S = {...S, ...(await call('settings', {[k]: v}))}; settingsDialog(); if (!P && !M) render(); } catch (e) { toast(e.message); } };
   dialog('Settings', [...rows.map(([k, name, types]) => el('div', {style: 'margin:12px 0'}, el('label', {class: 'f'}, name, el('input', {value: S.settings[k], onchange: e => save(k, e.target.value.trim())})),
     el('div', {class: 'row', style: 'margin:4px 0'}, button('Browse…', () => browse({types, start: S.settings[k], title: name, back: settingsDialog, done: v => save(k, v)})), S.problems[k] ? el('span', {class: k === 'blender' ? 'bad' : 'warn'}, S.problems[k]) : k === 'projects' ? null : el('span', {class: 'good'}, 'Found')))),
     el('label', {class: 'f'}, 'Your name, for the credits of new cars', el('input', {value: S.settings.author, onchange: e => save('author', e.target.value.trim())})),
     soft('These stay on this computer and are never written into a mod, apart from your name.')]);
 });
 $('b-settings').onclick = settingsDialog;
-$('b-home').onclick = guard(async () => { await saving; S = await call('close'); P = null; $('job').hidden = true; render(); });
+$('b-home').onclick = guard(async () => { await saving; take(await call('close')); $('job').hidden = true; render(); });
 $('b-quit').onclick = guard(async () => { await saving; await call('quit'); document.body.replaceChildren(el('p', {style: 'margin:40px;font-size:18px'}, 'Car Mod Maker is closed. Your work is saved. You can close this window.')); });
 refresh().catch(e => { document.body.classList.add('home'); $('panel').replaceChildren(el('h1', {}, 'Car Mod Maker'), el('p', {class: 'bad'}, KEY ? e.message : 'Open the app from its own icon: this address is missing its key.')); });

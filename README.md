@@ -55,6 +55,18 @@ It opens in a window of its own (Edge or Chrome) or in your browser. Open **Sett
 
 Everything is saved as you go, in `CarMods` in your home folder unless you choose another place.
 
+## Liveries for a finished mod
+
+**Import a mod (.zip)…** on the first page opens a car mod that is already made, with this app or without it, and adds
+liveries to it. It needs neither Blender nor a disc. The cars must have a model of their own (`.glb`).
+
+- **Take liveries from other cars:** when the same car was made several times, one for each livery, the app turns the
+  others into liveries of one car. It finds the matching pictures by how they lie on the body, and says which to check.
+- **Paint one yourself:** paint on a copy of the car's pictures and choose it.
+- **Cars in the new mod:** leave out the cars that are liveries now.
+
+The new ZIP has the name of the old one and takes its place. The mod you imported is not changed.
+
 ## Sound and smoke
 
 Engine and exhaust sounds are made from short recordings, each held at steady revs. End each file's name with its revs
@@ -106,6 +118,8 @@ as `car.toml.before-app`, because comments are lost.
 | `carmaker/arches.py` | finds the wheel arches of a model without wheels |
 | `carmaker/blender/own_wheels.py` | stand-in tyres, and rims from another model |
 | `carmaker/looks.py` | liveries and body kits, put into the packed mods |
+| `carmaker/finished.py` | a finished mod that gets liveries |
+| `carmaker/glbtex.py` | the textures of a finished `.glb`, with the keys the games know them by |
 | `carmaker/lampfit.py` | brings found lamps out to their glass |
 | `carmaker/sounds.py`, `soundpack.py` | the engine sounds; `soundpack.py` is a copy from the R-Spec Sound Maker |
 | `carmaker/curves.py` | the torque curve calculator |

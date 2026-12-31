@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlparse
 
-from . import __version__, curves, donors, jobs, looks, settings, site
+from . import __version__, curves, donors, finished, jobs, looks, settings, site
 from . import project as pj
 
 WEB = jobs.ROOT / 'carmaker' / 'web'
@@ -23,7 +23,7 @@ TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=u
 class App:
     def __init__(self):
         self.key = secrets.token_urlsafe(24)
-        self.project, self.job = None, None
+        self.project, self.mod, self.job = None, None, None      # mod: a finished mod that gets liveries, in place of a project
         self.lock = threading.RLock()
 
     def busy(self):
@@ -32,16 +32,19 @@ class App:
     def opened(self, p):
         if not p.app['made_here'] and p.app['converted_with'] is None and (p.dir / 'work/conversion.json').is_file():
             p.app['converted_with'] = p.shape_key()
-        self.project, self.job = p, None
+        self.project, self.mod, self.job = p, None, None
+        self.remember(p)
+
+    def remember(self, p):
         s = settings.load()
         settings.save({'recent': [str(p.dir)] + [r for r in s['recent'] if r != str(p.dir)][:9]})
 
     # ------------------------------------------------------------------ calls: name -> what it does
     def state(self, _):
         s = settings.load()
-        recent = [dict(path=r, name=Path(r).name) for r in s['recent'] if (Path(r) / 'car.toml').is_file()]
+        recent = [dict(path=r, name=Path(r).name) for r in s['recent'] if is_project(Path(r))]
         return dict(version=__version__, settings=s, problems=settings.problems(s), recent=recent, countries=list(pj.COUNTRIES),
-                    project=self.project.view() if self.project else None, job=self.job.view(len(self.job.lines)) if self.job else None)
+                    project=self.project.view() if self.project else None, mod=self.mod.view() if self.mod else None, job=self.job.view(len(self.job.lines)) if self.job else None)
 
     def settings(self, q):
         s = settings.save(q)
@@ -62,7 +65,7 @@ class App:
                     if f.name.startswith('.') or f.name.startswith('$'):
                         continue
                     if f.is_dir():
-                        rows.append(dict(name=f.name, dir=True, project=(f / 'car.toml').is_file()))
+                        rows.append(dict(name=f.name, dir=True, project=is_project(f)))
                     elif want != 'dir' and (not want or f.suffix.lower() in want):
                         rows.append(dict(name=f.name, dir=False, size=f.stat().st_size))
                 except OSError:
@@ -84,12 +87,40 @@ class App:
 
     def open(self, q):
         self._idle()
-        self.opened(pj.Project(q.get('path', '')))
+        path = Path(str(q.get('path', ''))).expanduser()
+        if (path / finished.FILE).is_file():
+            self.project, self.mod, self.job = None, finished.Finished(path), None
+            self.remember(self.mod)
+        else:
+            self.opened(pj.Project(path))
         return self.state(None)
+
+    def import_mod(self, q):
+        """A finished car mod, its ZIP or its folder, to add liveries to."""
+        self._idle()
+        mod = finished.Finished.create(settings.load()['projects'], q.get('source', ''))
+        self.project, self.mod = None, mod
+        self.remember(mod)
+        self.job = jobs.Job('mod_read', mod).start()
+        return self.state(None)
+
+    def mod_change(self, q):
+        self._idle()
+        self._open_mod().change(q, settings.load()['author'])
+        return self.mod.view()
+
+    def mod_others(self, q):
+        self._idle()
+        return dict(cars=self._open_mod().others(q.get('path')))
+
+    def _open_mod(self):
+        if not self.mod:
+            raise pj.ProjectError('No finished mod is open.')
+        return self.mod
 
     def close(self, _):
         self._idle()
-        self.project, self.job = None, None
+        self.project, self.mod, self.job = None, None, None
         return self.state(None)
 
     def change(self, q):
@@ -99,6 +130,9 @@ class App:
 
     def start(self, q):
         self._idle()
+        if q.get('kind') in ('mod_read', 'mod_take', 'mod_build'):
+            self.job = jobs.Job(q['kind'], self._open_mod(), q.get('args')).start()
+            return self.job.view()
         if q.get('kind') not in ('read', 'split', 'wheel', 'convert', 'lamps', 'sounds', 'textures', 'build', 'shots', 'upload'):
             raise pj.ProjectError('Unknown step.')
         if q['kind'] not in ('shots', 'upload', 'sounds', 'textures') and 'blender' in settings.problems(settings.load()):
@@ -185,7 +219,10 @@ class App:
 
     def show(self, q):
         """Open the finished ZIPs' folder, or the project's, in the file manager."""
-        d = self._open().dir / {'dist': 'dist', 'textures': 'work/livery-template'}.get(q.get('what'), '.')
+        if self.mod:
+            d = self.mod.dir / ('dist' if q.get('what') == 'dist' else Path('work/textures') / (q.get('car') if q.get('car') in self.mod.cars else ''))
+        else:
+            d = self._open().dir / {'dist': 'dist', 'textures': 'work/livery-template'}.get(q.get('what'), '.')
         if os.name == 'nt':
             os.startfile(d)
         else:
@@ -208,8 +245,12 @@ class App:
             raise pj.ProjectError('Wait for the running step to finish, or stop it first.')
 
 
-CALLS = ('state', 'settings', 'browse', 'new', 'open', 'close', 'change', 'start', 'progress', 'stop', 'donors', 'account', 'sounds', 'sound_like', 'looks', 'curve', 'show', 'quit')
+CALLS = ('state', 'settings', 'browse', 'new', 'import_mod', 'mod_change', 'mod_others', 'open', 'close', 'change', 'start', 'progress', 'stop', 'donors', 'account', 'sounds', 'sound_like', 'looks', 'curve', 'show', 'quit')
 FILES = {'view': 'work/view.glb', 'body': None, 'rim': None, 'wheel': 'work/wheel.glb', 'sheet': 'work/pictures/sheet.png', 'listen': 'work/listen.wav'}
+
+
+def is_project(folder):
+    return any((folder / f).is_file() for f in ('car.toml', finished.FILE))
 
 
 def handler(app):
@@ -253,6 +294,11 @@ def handler(app):
 
         def _file(self, what):
             p = app.project
+            kind, _, rest = what.partition('/')
+            if app.mod and kind in ('mod-texture', 'mod-livery') and rest.count('/') == 1:
+                f = (app.mod.texture if kind == 'mod-texture' else app.mod.taken_picture)(*rest.split('/'))
+                if f:
+                    return self._send(200, f.read_bytes(), {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.bmp': 'image/bmp'}.get(f.suffix, 'application/octet-stream'))
             if p and what in p.pictures():
                 return self._send(200, p.pictures()[what].read_bytes(), 'image/png')
             if p and what.startswith('texture/') and what[8:] in looks.template(p):
