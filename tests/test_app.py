@@ -790,6 +790,19 @@ class FinishedMods(Temp):
             self.assertEqual(Path(server.App().browse({})['path']).name, 'Download')
         self.assertEqual([f.name for f in (self.tmp / 'storage/shared/Download/CarModMaker').iterdir()], ['V8 Pack (final).zip'])
 
+    def test_a_phone_tries_both_ways_to_open_the_page(self):
+        from unittest import mock
+        for opens, runs in (('termux-open-url', 1), ('termux-open', 2), (None, 2)):
+            seen, ran = threading.Event(), []
+
+            def run(cmd, **_):
+                ran.append(cmd)
+                if cmd[0] == opens:
+                    seen.set()
+            with mock.patch('shutil.which', lambda n: n), mock.patch.object(server.subprocess, 'run', run), mock.patch('builtins.print') as said:
+                server.open_on_phone('http://x', seen, 0.01)
+            self.assertEqual((len(ran), said.called), (runs, opens is None))
+
     def test_what_cannot_be_imported(self):
         (self.tmp / 'x.zip').write_bytes(b'no'); (self.tmp / 'x.rar').write_bytes(b'no'); (self.tmp / 'empty').mkdir()
         shell = self.car('shell', 'shell_1', '#ff0000'); (shell / 'cars/shell_1.ini').write_text('[car]\nlabel = shell_1\ndonor = x\n')

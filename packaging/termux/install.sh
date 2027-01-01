@@ -33,9 +33,14 @@ if [ "${1:-}" = "--blender" ]; then
   echo "== Installing Blender in Alpine Linux"
   pkg install -y proot-distro
   proot-distro login alpine -- true 2>/dev/null || proot-distro install alpine
-  proot-distro login alpine -- sh -c 'grep -q /community /etc/apk/repositories || sed -n "s#/main#/community#p" /etc/apk/repositories >> /etc/apk/repositories; apk update && apk add blender-headless'
-  printf '#!%s/bin/bash\nunset LD_PRELOAD\nexec proot-distro login alpine -- blender "$@"\n' "$PREFIX" > "$PREFIX/bin/blender"
+  proot-distro login alpine -- sh -c 'grep -q /community /etc/apk/repositories || sed -n "s#/main#/community#p" /etc/apk/repositories >> /etc/apk/repositories; apk update && apk add blender-headless py3-numpy'
+  # Alpine calls it blender-headless. By its full path: Termux's own programs are found in there too, this one among them
+  cat > "$PREFIX/bin/blender" <<END
+#!$PREFIX/bin/bash
+exec proot-distro login alpine -- /bin/sh -c 'for b in /usr/bin/blender-headless /usr/bin/blender; do [ -x "\$b" ] && exec "\$b" "\$@"; done; echo "Blender is not installed in Alpine."; exit 127' blender "\$@"
+END
   chmod +x "$PREFIX/bin/blender"
+  blender --version | head -1 || { echo "Blender does not start on this phone. Changing finished mods works without it."; }
 fi
 
 echo

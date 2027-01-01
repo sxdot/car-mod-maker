@@ -23,6 +23,7 @@ TYPES = {'.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=u
 class App:
     def __init__(self):
         self.key = secrets.token_urlsafe(24)
+        self.seen = threading.Event()       # a browser has asked for the page
         self.project, self.mod, self.job = None, None, None      # mod: a finished mod that gets liveries, in place of a project
         self.lock = threading.RLock()
 
@@ -317,6 +318,7 @@ def handler(app):
             name = 'index.html' if u.path == '/' else u.path[1:]
             if name not in {f.name for f in WEB.iterdir()}:
                 return self._send(404, {'error': 'not found'})
+            app.seen.set()
             self._send(200, (WEB / name).read_bytes(), TYPES.get(Path(name).suffix, 'application/octet-stream'))
 
         def _file(self, what):
@@ -374,11 +376,6 @@ def handler(app):
 def open_window(url):
     """A window without browser bars where Edge or Chrome is there, else a tab in the usual browser."""
     import shutil
-    if settings.android():
-        opener = shutil.which('termux-open-url')
-        if opener:
-            subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        return
     names = ['chromium', 'google-chrome', 'google-chrome-stable', 'microsoft-edge', 'brave']
     found = next((shutil.which(n) for n in names if shutil.which(n)), None)
     if os.name == 'nt':
@@ -395,13 +392,30 @@ def open_window(url):
     webbrowser.open(url)
 
 
+def open_on_phone(url, seen, wait=5):
+    """Termux has two ways to open an address, and Android may block either without a word: go by whether the page was asked for."""
+    import shutil
+    for name in ('termux-open-url', 'termux-open'):
+        opener = shutil.which(name)
+        if opener:
+            try:
+                subprocess.run([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+            except (OSError, subprocess.TimeoutExpired):
+                continue
+            if seen.wait(wait):
+                return
+    print('\nThe browser did not open by itself. Hold your finger on the address above, choose More, then Select URL,\nor copy the whole address into your browser.', flush=True)
+
+
 def serve(port=0, window=True):
     app = App()
     app.server = ThreadingHTTPServer(('127.0.0.1', port), handler(app))
     app.server.daemon_threads = True
     url = f'http://127.0.0.1:{app.server.server_port}/#{app.key}'
     print('Car Mod Maker is running at', url, '\nClose it from its own Quit button, or with Ctrl+C here.', flush=True)
-    if window:
+    if window and settings.android():
+        threading.Thread(target=open_on_phone, args=(url, app.seen), daemon=True).start()
+    elif window:
         open_window(url)
     try:
         app.server.serve_forever()

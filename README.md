@@ -61,7 +61,7 @@ Everything is saved as you go, in `CarMods` in your home folder unless you choos
 2. Paste this into Termux, and allow it to use your files when Android asks:
 
 ```
-curl -L https://github.com/sxdot/car-mod-maker/releases/download/v0.1.7/car-mod-maker-0.1.7-termux.tar.gz | tar xz
+curl -L https://github.com/sxdot/car-mod-maker/releases/download/v0.1.8/car-mod-maker-0.1.8-termux.tar.gz | tar xz
 bash car-mod-maker/install.sh
 ```
 
