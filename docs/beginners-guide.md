@@ -150,6 +150,16 @@ open the **Torque curve calculator** and type it in, or drag the orange points.
 At the bottom, add the **paint colours** (this car has Blue-Black Metallic `#1A1C24` and Astral Silver Metallic `#A9ACB0`) and
 check the **credits**. The app takes the author and licence from the model when they are in the file.
 
+**Engine type.** Layout (V6, flat-4, 3 rotor...), valves and displacement are words for the menus. The power, torque and rpm figures
+decide how the engine pulls, and the engine sound in the Sound step how it sounds.
+
+**Parts, suspension** is the next step, and optional. It is for GT4 R-Spec only:
+
+- **When new** chooses a part the car is sold with. NA tuning, a turbo kit and a supercharger can all be on it together.
+- **The tune shop sells** decides what can be bought. Choose **Only the parts ticked below** for a list of your own, with prices.
+- If the donor car cannot have a part in the game, name a car that can under **Car that lends parts**.
+- **Suspension settings** take the value as sold, and a least and a most if the player may change it.
+
 ## 6. Lamps and exhaust
 
 Press **Convert the body** and wait a few minutes. The car then has its real size, and the app shows the lamps it found.
@@ -212,15 +222,14 @@ look faint in the game.
 
 **A mod that is already made**
 
-You do not need its project, Blender or a disc, and the mod you import is not changed.
+You do not need its project or Blender, and the ZIP you import is not changed.
 
-1. On the first page press **Import a mod (.zip)…** and choose the mod.
-2. Choose the car that gets the liveries.
-3. Is each livery a car of its own now? Press **From this mod…** or **From another mod (.zip)…** and tick those cars. They must
-   have the same body. Look closely at any picture marked *May not fit: check it*.
-4. For a new livery, type a name, press **Add a livery** and choose your pictures.
-5. Under **Cars in the new mod**, untick the cars that are liveries now. Anyone who owns one loses it from the garage until the
-   old mod is back.
+1. On the first page press **Import a mod (.zip)…** and choose the mod. With more than one car in it, choose the car at the top.
+2. Change what you like in **Details**, **Parts, suspension**, **Materials** and **Lamps, exhaust**. Empty fields come from the donor.
+3. If **Materials** says that textures cannot be shown, press **Convert them to PNG**.
+4. In **Liveries**, paint new ones, or take them from other cars: press **From this mod…** or **From another mod (.zip)…** and tick
+   the cars. They must have the same body. Look closely at any picture marked *May not fit: check it*.
+5. In **Finish** you can untick cars that are liveries now. Anyone who owns one loses it from the garage until the old mod is back.
 6. Press **Make the mod**. The ZIP has the old name and takes the old mod's place when you install it.
 
 In GT4 R-Spec 1.2.0 or newer, buy the car new to see its liveries. They come after its paints.

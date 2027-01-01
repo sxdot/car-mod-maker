@@ -55,17 +55,20 @@ It opens in a window of its own (Edge or Chrome) or in your browser. Open **Sett
 
 Everything is saved as you go, in `CarMods` in your home folder unless you choose another place.
 
-## Liveries for a finished mod
+## Changing a finished mod
 
-**Import a mod (.zip)…** on the first page opens a car mod that is already made, with this app or without it, and adds
-liveries to it. It needs neither Blender nor a disc. The cars must have a model of their own (`.glb`).
+**Import a mod (.zip)…** on the first page opens a car mod that is already made, with this app or without it. It needs no
+Blender, and a disc only to choose donor cars and engine sounds.
 
-- **Take liveries from other cars:** when the same car was made several times, one for each livery, the app turns the
-  others into liveries of one car. It finds the matching pictures by how they lie on the body, and says which to check.
-- **Paint one yourself:** paint on a copy of the car's pictures and choose it.
-- **Cars in the new mod:** leave out the cars that are liveries now.
+- **Details:** name, price, dealer page and pictures, sizes, engine, torque curve, gears, tyre sizes, donor and paints.
+- **Parts, suspension** (GT4 R-Spec): what the car comes with, what the tune shop sells and for how much, and the suspension's
+  settings. NA tuning, turbo and supercharger go together in any mix.
+- **Materials:** what is paint, glass, metal or a lamp. **Convert them to PNG** mends JPEG textures, which the games show white.
+- **Lamps, exhaust:** move and add lamps and exhaust pipes, and give the car smoke.
+- **Liveries:** paint your own, or turn separate cars with the same body into liveries of one car.
 
-The new ZIP has the name of the old one and takes its place. The mod you imported is not changed.
+What you do not change stays as it was, also what the app does not know. Each car can go back to how it came. The new ZIP has the
+name of the old one and takes its place. The shape of the 3D model cannot be changed: for that, start a new car.
 
 ## Sound and smoke
 
@@ -118,7 +121,9 @@ as `car.toml.before-app`, because comments are lost.
 | `carmaker/arches.py` | finds the wheel arches of a model without wheels |
 | `carmaker/blender/own_wheels.py` | stand-in tyres, and rims from another model |
 | `carmaker/looks.py` | liveries and body kits, put into the packed mods |
-| `carmaker/finished.py` | a finished mod that gets liveries |
+| `carmaker/finished.py` | a finished mod that is changed or gets liveries |
+| `carmaker/inifile.py`, `lamplines.py` | the games' .ini files and lamp lines, changed without losing the rest |
+| `carmaker/tuning.py` | parts, suspension and tyre sizes |
 | `carmaker/glbtex.py` | the textures of a finished `.glb`, with the keys the games know them by |
 | `carmaker/lampfit.py` | brings found lamps out to their glass |
 | `carmaker/sounds.py`, `soundpack.py` | the engine sounds; `soundpack.py` is a copy from the R-Spec Sound Maker |

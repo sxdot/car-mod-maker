@@ -18,7 +18,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path[:0] = [str(ROOT), str(ROOT / 'carkit')]
-from carmaker import donors, finished, glbtex, guess, jobs, project as pj, server, tomlw
+from carmaker import donors, finished, glbtex, inifile, lamplines, tuning, guess, jobs, project as pj, server, tomlw
 
 
 def part(name, lo, hi, *mats):
@@ -699,18 +699,96 @@ class FinishedMods(Temp):
         self.assertEqual((m.todo(), len(m.app['liveries'])), ([], 2))
         m.build(); self.assertTrue(m.view()['zip']['fresh'])
 
+    def test_everything_of_a_finished_car_can_change(self):
+        from PIL import Image
+        root = self.car('v8', 'ute_1', '#ff0000', more='[paints]\n; the colours\nRed = #ff0000\n[body]\nweight_kg = 1400 ; dry\n[model]\nexhaust = 0.5 0.2 -2\n[lamps]\n'
+                        'head = 0.6 0.6 2 faces 0 0 1 test 0.6 0.6 2.04 color 1 1 1 power 11 scale 0.5, -0.6 0.6 2 faces 0 0 1 test -0.6 0.6 2.04 color 1 1 1 power 11 scale 0.5, 0 1 2 faces 0 0 1 color 1 1 1 power 3 flash 1 2\n[odd]\nkeep = me\n')
+        m = self.open(root)
+        f = m.cars['ute_1']['ini']; came = f.read_bytes()
+        e = m.edit_view()
+        self.assertEqual((len(e['lamps']), e['lamps'][0]['at'], 'raw' in e['lamps'][1], e['exhausts'][0]['at']), (2, [[0.6, 0.6, 2.0]], True, [0.5, 0.2, -2.0]))
+        m.change({'edit': {'set': {'body.weight_kg': 1310, 'powertrain.layout': '3 rotor', 'powertrain.displacement': '654x3cc', 'tires.front': '245/40 zr18', 'powertrain.power_ps': 500, 'mod.version': '1.2'},
+                           'paints': [{'name': 'Red', 'color': '#aa0000'}, {'name': 'Blue', 'color': '#0000ff'}], 'lamps': e['lamps']}})
+        text = f.read_text()
+        for line in ('weight_kg = 1310   ; dry', 'layout = 3 rotor', 'displacement = 654x3cc', 'front = 245/40R18', 'power_ps = 500', 'keep = me', 'Blue = #0000ff', 'flash 1 2', 'label = ute_1   ; its id'):
+            self.assertIn(line, text)
+        self.assertEqual(text.count('-0.600 0.600 2.000'), 1)
+        for bad in ({'set': {'car.label': 'x'}}, {'set': {'body.weight_kg': 'heavy'}}, {'set': {'tires.rear': '243/40R18'}}, {'set': {'car.name': 'Ute #7'}}, {'set': {'car.donor': ''}}, {'paints': []}):
+            with self.assertRaises(pj.ProjectError):
+                m.change({'edit': bad})
+        self.assertEqual(f.read_text(), text)
+        q = m.edit_view()['tuning']['parts']
+        m.change({'edit': {'tuning': {'parts': {**q, 'stock': ['nat_2', 'tbk_3', 'spc_on'], 'shop': 'only', 'sold': ['tbk_1', 'nat_1'], 'prices': {'tbk_1': '9000'}, 'donor': 'rx8_03'},
+                                      'suspension': {'all': False, 'spring_f': {'value': 8.5}, 'ride_r': {'least': 80, 'most': 120, 'value': 100}, 'bar_f': dict(value=3, steps=7, least=10, most=60)}}}})
+        doc = finished.read_ini(f)
+        self.assertEqual((doc['parts'], doc['parts.prices']), ({'stock': 'nat_2, tbk_3, spc_on', 'shop': 'nat_1, tbk_1', 'donor': 'rx8_03'}, {'tbk_1': '9000'}))
+        self.assertEqual({k: doc['raw.suspension'][k] for k in ('0x34', '0x36', '0x06:u16', '0x0a:u16', '0x69')}, {'0x34': '85', '0x36': '85', '0x06:u16': '80', '0x0a:u16': '100', '0x69': '3'})
+        back = m.edit_view()['tuning']['suspension']
+        self.assertEqual((back['spring_f'], back['ride_r']['most'], back['bar_f']['value']), ({'least': None, 'most': None, 'value': 8.5}, 120, 3))
+        m.change({'edit': {'materials': {'livery0': {'role': 'glass', 'alpha': 0.3, 'color': '#102030'}}}})
+        mat = glbtex.head(m.cars['ute_1']['models'][0])['materials'][0]
+        self.assertTrue(mat['name'].startswith('window_glass')); self.assertEqual((mat['alphaMode'], mat['pbrMetallicRoughness']['baseColorFactor'][3], 'baseColorTexture' in mat['pbrMetallicRoughness']), ('BLEND', 0.3, False))
+        self.assertEqual(m.edit_view()['materials'][0]['name'][:6], 'livery')
+        Image.new('RGB', (300, 300), 'red').save(self.tmp / 'p.jpg')
+        m.change({'edit': {'picture': {'kind': 'picture', 'file': str(self.tmp / 'p.jpg')}}})
+        with zipfile.ZipFile(m.build()) as z:
+            self.assertIn('version = 1.2', z.read('v8/mod.ini').decode()); self.assertIn('v8/images/ute_1_picture_new.png', z.namelist())
+        m.change({'edit': {'undo': True}})
+        self.assertEqual((f.read_bytes(), m.changed()), (came, ['v8/mod.ini']))
+
+    def test_jpeg_textures_become_png(self):
+        import io
+        from PIL import Image
+        root = self.car('v8', 'ute_1', '#ff0000')
+        b = io.BytesIO(); Image.new('RGB', (64, 32), (200, 30, 30)).save(b, 'JPEG')
+        glb = body_glb([('skin', b.getvalue()), ('trim', png(self.picture('#333333')))], (self.BODY, self.TRIM), {0: 'car paint'})
+        (root / 'models/ute_1.glb').write_bytes(glb.replace(b'"image/png"', b'"image/jpeg"', 1)[:0] or self.jpeg(glb))
+        m = self.open(root)
+        self.assertEqual(m.edit_view()['unread'], 1)
+        m.to_png()
+        self.assertEqual((m.edit_view()['unread'], [t['name'] for t in m.app['textures']['ute_1']['files']]), (0, ['skin', 'trim']))
+        rows, foreign = glbtex.textures(m.cars['ute_1']['models'][0].read_bytes())
+        self.assertEqual((foreign, [r['pixels'].shape[:2] for r in rows]), (0, [(32, 64), (32, 64)]))
+
+    @staticmethod
+    def jpeg(glb):
+        n = struct.unpack('<I', glb[12:16])[0]
+        d = json.loads(glb[20:20 + n]); d['images'][0]['mimeType'] = 'image/jpeg'
+        j = json.dumps(d).encode(); j += b' ' * (-len(j) % 4)
+        return struct.pack('<4sIIII', b'glTF', 2, 20 + len(j) + len(glb) - 20 - n, len(j), 0x4E4F534A) + j + glb[20 + n:]
+
+    def test_ini_files_keep_what_is_not_changed(self):
+        t = '; top\r\n[car]\r\nname = A;B  ; note\r\n\r\n[model]\r\na = 1\r\n[model]\r\nb = 2'
+        self.assertEqual(inifile.read(t.encode())['car'], {'name': 'A;B'})
+        new = inifile.put(inifile.put(t, 'car', {'name': 'C', 'year': 5}), 'new', {'x': 1})
+        self.assertEqual(new, '; top\r\n[car]\r\nname = C   ; note\r\nyear = 5\r\n\r\n[model]\r\na = 1\r\n[model]\r\nb = 2\r\n\r\n[new]\r\nx = 1\r\n')
+        self.assertEqual(inifile.put(t, 'model', {'a': None}).count('a = 1'), 0)
+        self.assertEqual(inifile.whole('[a]\nx = 1\n[b]\ny = 2\n', 'a', []), '[b]\ny = 2\n')
+
+    def test_a_projects_parts_reach_carkit(self):
+        p = self.make()
+        v = p.view()['tuning']
+        p.change({'tuning': {'parts': {**v['parts'], 'stock': ['spc_on'], 'shop': 'plus', 'sold': ['tbk_2'], 'prices': {'tbk_2': 5000}}, 'suspension': {'all': True, 'camber_f': dict(value=1.5, least=0, most=6)}},
+                  'set': {'powertrain.layout': '2 rotor', 'tires.front': '225/45ZR17'}})
+        doc = tomllib.loads((p.dir / 'car.toml').read_text())
+        self.assertEqual((doc['gt4r']['parts'], doc['gt4r']['parts.prices'], doc['gt4r']['raw.SUSPENSION.all'], doc['powertrain']['layout'], doc['tires']['front']),
+                         ({'stock': 'spc_on', 'shop': 'all, tbk_2'}, {'tbk_2': 5000}, {'0x0F': 0, '0x10': 60, '0x11': 15}, '2 rotor', '225/45R17'))
+        self.assertEqual(pj.Project(p.dir).view()['tuning']['parts']['sold'], ['tbk_2'])
+        for bad in ({'parts': {'stock': ['tbk_1', 'tbk_2']}}, {'suspension': {'all': True, 'spring_f': {'value': 5}}}, {'suspension': {'spring_f': {'value': 99}}}):
+            with self.assertRaises(pj.ProjectError):
+                p.change({'tuning': bad})
+
     def test_what_cannot_be_imported(self):
         (self.tmp / 'x.zip').write_bytes(b'no'); (self.tmp / 'x.rar').write_bytes(b'no'); (self.tmp / 'empty').mkdir()
         shell = self.car('shell', 'shell_1', '#ff0000'); (shell / 'cars/shell_1.ini').write_text('[car]\nlabel = shell_1\ndonor = x\n')
         twice = [self.car(n, 'ute_1', '#ff0000') for n in ('gt3', 'gt4')]
-        for src, word in ((self.tmp / 'x.zip', 'opened'), (self.tmp / 'x.rar', '.zip'), (self.tmp / 'empty', 'cars'), (self.tmp, 'cars'), (self.zip('s.zip', shell), 'borrows'), (self.zip('t.zip', *twice), 'twice'), ('', 'Choose')):
+        for src, word in ((self.tmp / 'x.zip', 'opened'), (self.tmp / 'x.rar', '.zip'), (self.tmp / 'empty', 'cars'), (self.tmp, 'cars'), (self.zip('t.zip', *twice), 'twice'), ('', 'Choose')):
             with self.assertRaisesRegex(pj.ProjectError, word):
                 finished.Finished.create(self.tmp / 'projects', src)
         self.assertEqual(list((self.tmp / 'projects').iterdir()) if (self.tmp / 'projects').exists() else [], [])
         # a model outside the mod is not read
         away = self.car('away', 'ute_1', '#ff0000'); (away / 'cars/ute_1.ini').write_text('[car]\nlabel = ute_1\n[model]\nfile = ../../../secret.glb\n')
-        with self.assertRaisesRegex(pj.ProjectError, 'missing'):
-            finished.Finished.create(self.tmp / 'projects', away)
+        self.assertIn('missing', next(iter(finished.Finished.create(self.tmp / 'projects', away).cars.values()))['problem'])
 
 
 class Lamps(unittest.TestCase):

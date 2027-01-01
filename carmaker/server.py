@@ -130,7 +130,7 @@ class App:
 
     def start(self, q):
         self._idle()
-        if q.get('kind') in ('mod_read', 'mod_take', 'mod_build'):
+        if q.get('kind') in ('mod_read', 'mod_take', 'mod_png', 'mod_build'):
             self.job = jobs.Job(q['kind'], self._open_mod(), q.get('args')).start()
             return self.job.view()
         if q.get('kind') not in ('read', 'split', 'wheel', 'convert', 'lamps', 'sounds', 'textures', 'build', 'shots', 'upload'):
@@ -149,13 +149,21 @@ class App:
         return {}
 
     def donors(self, q):
+        if self.mod:
+            x = self.mod.edit_view()['doc']; n = lambda v: v if isinstance(v, (int, float)) else None
+            want = dict(drive=x['drivetrain'].get('drive'), hp=n(x['powertrain'].get('power_ps')), kg=n(x['body'].get('weight_kg')), year=n(x['car'].get('year')),
+                        maker=x['car'].get('maker'), wheelbase=n(x['body'].get('wheelbase_mm')), turbo=None)
+            return self._ranked(self.mod.app['game'], want)
         p = self._open()
         e, b, d = p.doc.get('engine', {}), p.doc['body'], p.doc.get('drivetrain', {})
         want = dict(drive=d.get('drive'), hp=e.get('power_ps'), kg=b.get('weight_kg'), year=p.doc['car'].get('year'),
                     maker=p.doc['maker'].get('name'), wheelbase=(p.doc['source'].get('wheelbase_m') or 0) * 1000,
                     turbo=e['shape'] != 'na' if e.get('shape') else None)
+        return self._ranked('gt3r' if q.get('game') == 'gt3r' else 'gt4r', want)
+
+    def _ranked(self, game, want):
         try:
-            return dict(cars=donors.ranked('gt3r' if q.get('game') == 'gt3r' else 'gt4r', settings.load(), want))
+            return dict(cars=donors.ranked(game, settings.load(), want))
         except donors.DonorError as x:
             raise pj.ProjectError(str(x)) from x
 
@@ -166,6 +174,8 @@ class App:
 
     def sound_like(self, q):
         """Another disc car's engine sound for this car: listen to it, use it, or go back to the donor's."""
+        if self.mod:
+            return self._mod_sound(q)
         p, s = self._open(), settings.load()
         game = 'gt3r' if q.get('game') == 'gt3r' else 'gt4r'
         if not q.get('label'):
@@ -192,6 +202,20 @@ class App:
         except donors.DonorError as x:
             raise pj.ProjectError(str(x)) from x
 
+    def _mod_sound(self, q):
+        m = self.mod
+        wav = m.dir / 'work/listen.wav'
+        wav.parent.mkdir(exist_ok=True)
+        try:
+            got = donors.sound(m.app['game'], settings.load(), str(q['label']), wav) if q.get('label') else dict(id=None)
+        except donors.DonorError as x:
+            raise pj.ProjectError(str(x)) from x
+        if q.get('label') and not q.get('use'):
+            return got
+        self._idle()
+        m.change({'edit': {'set': {'powertrain.sound_id': got['id']}}})
+        return m.view()
+
     def looks(self, q):
         self._idle()
         p = self._open()
@@ -202,8 +226,7 @@ class App:
         return p.view()
 
     def curve(self, q):
-        self._open()
-        return curves.look(self.project.doc, q)
+        return curves.look(self.mod.edit_view()['doc'] if self.mod else self._open().doc, q)
 
     def account(self, q):
         """Who is signed in to gtmods.site; signs in or out when asked."""
@@ -299,6 +322,11 @@ def handler(app):
                 f = (app.mod.texture if kind == 'mod-texture' else app.mod.taken_picture)(*rest.split('/'))
                 if f:
                     return self._send(200, f.read_bytes(), {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.webp': 'image/webp', '.bmp': 'image/bmp'}.get(f.suffix, 'application/octet-stream'))
+            if app.mod and what in ('view', 'body', 'picture', 'thumb', 'logo'):
+                f = app.mod.file(what)
+                return self._send(200, f.read_bytes(), TYPES.get(f.suffix.lower(), 'image/jpeg')) if f else self._send(404, {'error': 'not there'})
+            if app.mod and what == 'listen' and (app.mod.dir / 'work/listen.wav').is_file():
+                return self._send(200, (app.mod.dir / 'work/listen.wav').read_bytes(), 'audio/wav')
             if p and what in p.pictures():
                 return self._send(200, p.pictures()[what].read_bytes(), 'image/png')
             if p and what.startswith('texture/') and what[8:] in looks.template(p):

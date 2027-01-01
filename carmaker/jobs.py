@@ -345,6 +345,9 @@ class Job:
     def do_mod_read(self):
         self.project.read(self._tell('Reading the textures'), lambda: self.stopped)
 
+    def do_mod_png(self):
+        self.project.to_png(self._tell('Converting the textures'), lambda: self.stopped)
+
     def do_mod_take(self):
         q = self.args
         said = self.project.take(q.get('car'), q.get('cars') or [], bool(q.get('other')), settings.load()['author'], self._tell('Taking the livery'), lambda: self.stopped)

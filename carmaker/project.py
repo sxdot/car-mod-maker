@@ -814,8 +814,26 @@ class Project:
     # ------------------------------------------------------------------ changes from the app
     def change(self, body):
         before = self._facing()
+        if 'tuning' in body:
+            from . import tuning
+            g = self.doc.setdefault('gt4r', {})
+            for name, kv in tuning.sections(body['tuning'], lambda n: g.get(n, {})).items():
+                g.pop(name, None)
+                if kv:
+                    g[name] = kv
         for path, value in body.get('set', {}).items():
             keys = path.split('.')
+            if path in ('tires.front', 'tires.rear') and value:
+                from . import tuning
+                value = tuning.tyre(value)
+            if path in ('powertrain.layout', 'powertrain.aspiration', 'powertrain.displacement'):
+                value = str(value or '')[:40]
+                if re.search(r'\s#', value):
+                    raise ProjectError('The games take " #" for the start of a comment. Write it without #.')
+                self.doc.setdefault('powertrain', {}).pop(keys[1], None)
+                if one_line(value):
+                    self.doc['powertrain'][keys[1]] = one_line(value)
+                continue
             if keys[0] not in ('project', 'source', 'car', 'body', 'engine', 'drivetrain', 'tires', 'reference', 'maker', 'wheel', 'dealer',
                                'pictures', 'credits', 'gt3r', 'gt4r') or path == 'source.file' or (keys[0] == 'project' and path != 'project.title') or len(keys) < 2:
                 raise ProjectError(f'{path} cannot be changed here.')
@@ -967,11 +985,12 @@ class Project:
         return c
 
     def view(self):
+        from . import tuning
         zips = self.zips()
         return dict(dir=str(self.dir), doc=self.doc, app={k: v for k, v in self.app.items() if k not in ('converted_with', 'base_materials')},
                     parts=[dict(name=o['name'], role=self.app['parts'].get(o['name'], 'body'), faces=o['faces'], mats=o['mats'])
                            for o in (self.inspection or {}).get('objects', [])],
-                    materials=self.materials(), new_layouts=self.new_layouts(), lamps=self.lamp_list(), exhausts=self.exhausts(), hubs=self.hubs(), todo=self.todo(), converted=self.converted(),
+                    materials=self.materials(), new_layouts=self.new_layouts(), tuning=tuning.view(lambda n: self.doc.get('gt4r', {}).get(n, {})), lamps=self.lamp_list(), exhausts=self.exhausts(), hubs=self.hubs(), todo=self.todo(), converted=self.converted(),
                     textures=looks.textures(self), kits=self.kit_rows(), shots=self.shots(), sounds_made=self.sounds_made(), uploads=self._json('work/uploads.json') or {}, imported=(self.dir / 'work/view.glb').is_file() and bool(self.inspection),
                     sheet=(self.dir / 'work/pictures/sheet.png').is_file(), result=self._json('work/result.json'),
                     zips=[dict(name=z.name, size=z.stat().st_size) for z in zips])

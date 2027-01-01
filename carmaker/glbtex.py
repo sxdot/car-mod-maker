@@ -228,3 +228,149 @@ def file_name(t, body):
     """The livery picture's name for a texture, as gt3tool's template has it."""
     n = re.sub(r'[^A-Za-z0-9_]+', '-', t['name']).lstrip('-')[:40].strip('-') or 'texture'
     return f'{"body" if body else "part"}-{n}-{t["key"]}.png'
+
+
+# ---------------------------------------------------------------------------------------------- changing a finished model
+def head(file):
+    """The contents list of a .glb, without reading the rest of the file."""
+    with open(file, 'rb') as f:
+        h = f.read(20)
+        if len(h) < 20 or h[:4] != b'glTF' or h[16:20] != b'JSON':
+            raise GlbError('it is not a binary glTF file (.glb)')
+        try:
+            doc = json.loads(f.read(struct.unpack_from('<I', h, 12)[0]))
+        except ValueError as e:
+            raise GlbError('its contents are damaged') from e
+    return doc
+
+
+def _source(tex):
+    """The picture a texture uses, also one in a format of its own (WebP)."""
+    ext = tex.get('extensions') or {}
+    return next((v['source'] for k, v in ext.items() if isinstance(v, dict) and isinstance(v.get('source'), int)), tex.get('source', -1))
+
+
+def readable(data):
+    """Whether the games can read a picture's bytes."""
+    if data[:8] != b'\x89PNG\r\n\x1a\n' or len(data) < 33:
+        return False
+    _, _, depth, kind, _, _, interlace = struct.unpack('>IIBBBBB', data[16:29])
+    return not interlace and (depth == 8 or kind == 3 and depth in (1, 2, 4))
+
+
+def image_bytes(doc, image, view, folder):
+    """A picture's bytes: in the file, written into its contents list, or beside it. None when it is not there."""
+    import base64
+    from pathlib import Path
+    from urllib.parse import unquote
+    if 'bufferView' in image:
+        return view(image['bufferView'])
+    uri = str(image.get('uri') or '')
+    if uri.startswith('data:'):
+        return base64.b64decode(uri.split(',', 1)[-1])
+    f = (Path(folder) / unquote(uri)).resolve()
+    return f.read_bytes() if uri and f.is_file() and f.is_relative_to(Path(folder).resolve().parent) else None
+
+
+def unread(file):
+    """How many pictures of a model the games show as white or refuse."""
+    g, n = _Glb(file.read_bytes()), 0
+    for i in {_source(t) for t in g.doc.get('textures', [])} - {-1}:
+        image = g.get('images', i)
+        data = image_bytes(g.doc, image, g.view, file.parent)
+        n += data is None or 'bufferView' not in image or not readable(data)
+    return n
+
+
+def _png(data):
+    import io
+    from PIL import Image
+    with Image.open(io.BytesIO(data)) as im:
+        im.load()
+        if im.mode.startswith(('I', 'F')):
+            import numpy as np
+            im = Image.fromarray((np.asarray(im, 'f8') / 257).clip(0, 255).astype('u1'))
+        im = im.convert('RGBA' if 'A' in im.getbands() or 'transparency' in im.info else 'RGB')
+        out = io.BytesIO()
+        im.save(out, 'PNG')
+    return out.getvalue()
+
+
+WORDS = re.compile(r'paint|body|glass|window|chrome|metal|brake|tail|head|lamp|light|drl|livery', re.I)
+
+
+def _linear(v):
+    return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+
+
+def remake(data, folder, png=False, materials=None, names=None):
+    """The bytes of a .glb with other materials ({name: {role, alpha, color}}; names: the word the games know a role by) and,
+    with png, every picture inside it as a PNG the games read. Shapes and everything else stay."""
+    try:
+        return _remake(data, folder, png, materials or {}, names or {})
+    except (KeyError, TypeError, ValueError, IndexError, AttributeError, struct.error, OSError, OverflowError, NotImplementedError) as e:
+        raise GlbError(f'it could not be changed ({type(e).__name__}: {e})') from e
+
+
+def _remake(data, folder, png, materials, names):
+    g = _Glb(data)
+    doc, views = g.doc, {}
+    if png:
+        for t in doc.get('textures', []):
+            at = _source(t)
+            if at != t.get('source', -1):
+                t['source'] = at
+            for k in [k for k, v in (t.get('extensions') or {}).items() if isinstance(v, dict) and 'source' in v]:
+                del t['extensions'][k]
+                for listed in ('extensionsUsed', 'extensionsRequired'):
+                    if k in doc.get(listed, []):
+                        doc[listed].remove(k)
+            if t.get('extensions') == {}:
+                del t['extensions']
+        for image in doc.get('images', []):
+            old = image_bytes(doc, image, g.view, folder)
+            if old is None or 'bufferView' in image and readable(old) and image.get('mimeType', 'image/png') == 'image/png':
+                continue
+            if 'bufferView' not in image:
+                image['bufferView'] = len(doc.setdefault('bufferViews', []))
+                doc['bufferViews'].append(dict(buffer=0, byteOffset=0, byteLength=0))
+            views[image['bufferView']] = old if readable(old) else _png(old)
+            image['mimeType'] = 'image/png'; image.pop('uri', None)
+        for listed in ('extensionsUsed', 'extensionsRequired'):
+            if doc.get(listed) == []:
+                del doc[listed]
+    for m in doc.get('materials', []):
+        pick = materials.get(str(m.get('name') or ''))
+        if not pick:
+            continue
+        own = isinstance((m.get('extras') or {}).get('gt3r'), dict)
+        role, old = pick.get('role'), str(m.get('name') or '')
+        if role in names:
+            m['name'] = (names[role] + '_' + re.sub(r'[_ .-]{2,}', '_', WORDS.sub('', old)).strip('_ .-')).rstrip('_')
+        pbr = m.setdefault('pbrMetallicRoughness', {})
+        factor = [float(v) for v in pbr.get('baseColorFactor', [1, 1, 1, 1])]
+        if pick.get('color'):
+            rgb = [int(pick['color'][i:i + 2], 16) / 255 for i in (1, 3, 5)]
+            factor[:3] = rgb if own else [round(_linear(v), 6) for v in rgb]
+            pbr.pop('baseColorTexture', None)
+        a = pick.get('alpha')
+        if isinstance(a, (int, float)):
+            factor[3] = min(1.0, max(0.0, float(a))); m['alphaMode'] = 'BLEND'
+        elif a in ('opaque', 'mask', 'texture'):
+            factor[3] = 1.0; m['alphaMode'] = {'opaque': 'OPAQUE', 'mask': 'MASK', 'texture': 'BLEND'}[a]
+        if m.get('alphaMode') != 'MASK':
+            m.pop('alphaCutoff', None)
+        pbr['baseColorFactor'] = factor
+    if views:       # put the data together again: a new picture is seldom as long as the old one
+        new = bytearray()
+        for i, v in enumerate(doc['bufferViews']):
+            part = views[i] if i in views else g.view(i)
+            new += b'\0' * (-len(new) % 4)
+            v['byteOffset'], v['byteLength'] = len(new), len(part)
+            new += part
+        doc['buffers'] = [dict(byteLength=len(new))]
+    else:
+        new = bytearray(g.bin)
+    text = json.dumps(doc, ensure_ascii=False, separators=(',', ':')).encode()
+    text += b' ' * (-len(text) % 4); new += b'\0' * (-len(new) % 4)
+    return struct.pack('<4sIIII', b'glTF', 2, 28 + len(text) + len(new), len(text), 0x4E4F534A) + text + struct.pack('<II', len(new), 0x004E4942) + bytes(new)

@@ -59,3 +59,5 @@ table.gears{width:100%;font-size:13.5px;margin:10px 0}table.gears td,table.gears
 .item.kit{flex-wrap:wrap}.item.kit input{flex:1 1 100%!important}.item.kit>span{flex:1}
 .item.two{padding:0 4px 0 0}.item .pickrow{display:flex;align-items:center;gap:8px;flex:1!important;min-width:0;padding:5px 9px;border:0;background:none;text-align:left}
 .eye{display:flex;padding:3px 5px}.eye.off{color:var(--soft);opacity:.65}.item:has(.eye.off) .name{color:var(--soft)}
+.partrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.partrow .row{margin:2px 0;flex-wrap:nowrap}.partrow .tick{margin:0}.partrow input.revs{width:84px;flex:none}
+table.susp input{min-width:0;padding:4px 6px}table.susp td{padding:3px 4px}table.susp td:first-child{min-width:110px}details>summary{cursor:pointer;margin:8px 0;font-weight:600}
