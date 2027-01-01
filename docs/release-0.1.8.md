@@ -1,4 +1,4 @@
-Fixes for Android phones. On Windows and Linux nothing changes from 0.1.7.
+Fixes for Android phones. On Windows and Linux this version works the same as 0.1.7, so you do not need to update there.
 
 **Fixed on Android phones**
 - **The browser opens by itself** when you start the app. If Android does not allow it, the app shows how to open the address yourself
