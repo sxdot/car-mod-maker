@@ -778,6 +778,18 @@ class FinishedMods(Temp):
             with self.assertRaises(pj.ProjectError):
                 p.change({'tuning': bad})
 
+    def test_on_a_phone_the_mod_goes_to_downloads(self):
+        from unittest import mock
+        from carmaker import settings
+        m = self.open(self.car('one', 'ute_1', '#ff0000')); m.change({'edit': {'set': {'car.year': 1999}}})
+        (self.tmp / 'storage/shared/Download').mkdir(parents=True)
+        self.assertIsNone(settings.share([]))
+        with mock.patch.dict(os.environ, {'PREFIX': '/data/data/com.termux/files/usr', 'HOME': str(self.tmp), 'USERPROFILE': str(self.tmp)}):
+            job = jobs.Job('mod_build', m).start(); job.thread.join(20)
+            self.assertEqual((job.state, job.error), ('done', ''))
+            self.assertEqual(Path(server.App().browse({})['path']).name, 'Download')
+        self.assertEqual([f.name for f in (self.tmp / 'storage/shared/Download/CarModMaker').iterdir()], ['V8 Pack (final).zip'])
+
     def test_what_cannot_be_imported(self):
         (self.tmp / 'x.zip').write_bytes(b'no'); (self.tmp / 'x.rar').write_bytes(b'no'); (self.tmp / 'empty').mkdir()
         shell = self.car('shell', 'shell_1', '#ff0000'); (shell / 'cars/shell_1.ini').write_text('[car]\nlabel = shell_1\ndonor = x\n')

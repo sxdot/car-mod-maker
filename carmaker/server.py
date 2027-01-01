@@ -43,7 +43,7 @@ class App:
     def state(self, _):
         s = settings.load()
         recent = [dict(path=r, name=Path(r).name) for r in s['recent'] if is_project(Path(r))]
-        return dict(version=__version__, settings=s, problems=settings.problems(s), recent=recent, countries=list(pj.COUNTRIES),
+        return dict(version=__version__, phone=settings.android(), settings=s, problems=settings.problems(s), recent=recent, countries=list(pj.COUNTRIES),
                     project=self.project.view() if self.project else None, mod=self.mod.view() if self.mod else None, job=self.job.view(len(self.job.lines)) if self.job else None)
 
     def settings(self, q):
@@ -51,11 +51,13 @@ class App:
         return dict(settings=s, problems=settings.problems(s))
 
     def browse(self, q):
-        at = Path(q.get('path') or Path.home()).expanduser()
+        phone = settings.phone_folder()
+        home = phone / 'Download' if phone and (phone / 'Download').is_dir() else phone or Path.home()
+        at = Path(q.get('path') or home).expanduser()
         if at.is_file():
             at = at.parent
         if not at.is_dir():
-            at = Path.home()
+            at = home
         at = at.resolve()
         want = q.get('types')
         rows = []
@@ -74,7 +76,7 @@ class App:
             raise pj.ProjectError(f'{at} cannot be opened: {e.strerror}') from e
         rows.sort(key=lambda r: (not r['dir'], r['name'].lower()))
         drives = [f'{c}:\\' for c in 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' if Path(f'{c}:\\').exists()] if os.name == 'nt' else []
-        return dict(path=str(at), parent=str(at.parent) if at.parent != at else None, rows=rows, sep=os.sep, drives=drives, home=str(Path.home()))
+        return dict(path=str(at), parent=str(at.parent) if at.parent != at else None, rows=rows, sep=os.sep, drives=drives, home=str(home), termux=str(Path.home()) if phone else None)
 
     def new(self, q):
         self._idle()
@@ -246,6 +248,8 @@ class App:
             d = self.mod.dir / ('dist' if q.get('what') == 'dist' else Path('work/textures') / (q.get('car') if q.get('car') in self.mod.cars else ''))
         else:
             d = self._open().dir / {'dist': 'dist', 'textures': 'work/livery-template'}.get(q.get('what'), '.')
+        if settings.android():
+            return dict(said='Your finished mods are in the phone\'s Download folder, in CarModMaker.' if q.get('what') == 'dist' and settings.phone_folder() else f'The folder is {d}')
         if os.name == 'nt':
             os.startfile(d)
         else:
@@ -370,6 +374,11 @@ def handler(app):
 def open_window(url):
     """A window without browser bars where Edge or Chrome is there, else a tab in the usual browser."""
     import shutil
+    if settings.android():
+        opener = shutil.which('termux-open-url')
+        if opener:
+            subprocess.Popen([opener, url], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
     names = ['chromium', 'google-chrome', 'google-chrome-stable', 'microsoft-edge', 'brave']
     found = next((shutil.which(n) for n in names if shutil.which(n)), None)
     if os.name == 'nt':

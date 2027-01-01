@@ -35,6 +35,8 @@ async function call(name, body = {}) {
   return j;
 }
 const guard = f => async (...a) => { try { return await f(...a); } catch (e) { toast(e.message); } };
+/* Opens a folder in the file manager. On a phone there is none to open: the app says where it is. */
+const show = async body => { const r = await call('show', body); if (r.said) toast(r.said); };
 let saving = Promise.resolve();
 /* Changes are sent one after the other, so a slow one can never undo a later one. */
 function change(body, redraw = true) {
@@ -83,7 +85,7 @@ function start() {
   return [
     el('h1', {}, 'Make a car mod from a 3D model'),
     el('p', {}, 'You point at the wheels, paint and lamps on the car, fill in its real figures, and get a mod for GT3 Revisited and one for GT4 Revisited.'),
-    trouble.length ? el('p', {class: S.problems.blender ? 'bad' : 'warn'}, S.problems.blender || 'Some game tools or discs are not set yet. You need them to choose donor cars and to check the mods. ', ' ', button('Open Settings', settingsDialog)) : null,
+    trouble.length ? el('p', {class: S.problems.blender ? 'bad' : 'warn'}, S.problems.blender && S.phone ? 'Blender is not installed on this phone, so new cars cannot be made here. Changing a finished mod below works without it.' : S.problems.blender || 'Some game tools or discs are not set yet. You need them to choose donor cars and to check the mods. ', ' ', button('Open Settings', settingsDialog)) : null,
     el('h2', {}, 'New car'),
     el('div', {class: 'fields'},
       el('label', {class: 'f full'}, 'Name, with the year', title),
@@ -561,7 +563,7 @@ function looksStep() {
       el('div', {class: 'row'}, button('Remove this livery', () => set({remove: true}), 'quiet'))); };
   return [el('h1', {}, 'Liveries and body kits'), el('p', {}, 'Both are optional. GT4 R-Spec shows them in the dealer as one car: liveries beside the paints, and a choice of body kits.'), todo('looks'),
     el('h2', {}, 'Liveries'), soft('A livery is painted on the pictures of the car\'s textures. GT3 Revisited and GT4 Revisited know liveries too, but do not sell them in their dealers.'),
-    el('div', {class: 'row'}, button(T.length ? 'Read the textures again' : 'Get the textures', () => run('textures'), T.length || !P.zips.length ? '' : 'main', {disabled: busy() || !P.zips.length}), T.length ? button('Open their folder', guard(() => call('show', {what: 'textures'}))) : null),
+    el('div', {class: 'row'}, button(T.length ? 'Read the textures again' : 'Get the textures', () => run('textures'), T.length || !P.zips.length ? '' : 'main', {disabled: busy() || !P.zips.length}), T.length ? button('Open their folder', guard(() => show({what: 'textures'}))) : null),
     !P.zips.length ? soft('Make the mods once first (Finish), then come back here.') : T.length ? soft('Copy a picture out of the folder, paint on the copy in any paint program, and choose it below. The "guides" folder shows which part of the car lies where. Keep the shape of the picture. It may be two or four times as large. Assetto Corsa skins (.dds) can be chosen as they are: go by the picture, not the file name.') : null,
     layoutNote(),
     rows.map(livery),
@@ -652,7 +654,7 @@ function modPage() {
       el('div', {class: 'row'}, M.cars.length > 1 ? button('From this mod…', () => takeDialog(car), '', off) : null, button('From another mod (.zip)…', () => browse({types: ['.zip'], start: pictureFrom, title: 'Choose the mod with the livery', done: f => { pictureFrom = f; takeDialog(car, f); }}), '', off),
         button('From a mod\'s folder…', () => browse({types: 'dir', start: pictureFrom, title: 'Choose the mod\'s folder', done: f => { pictureFrom = f; takeDialog(car, f); }}), 'quiet', off)),
       el('h2', {}, 'Or paint one yourself'), soft('Copy a picture out of the folder, paint on the copy, and choose it below. It may be two or four times as large. Skins in .dds files can be chosen as they are.'),
-      el('div', {class: 'row'}, el('div', {class: 'wide'}, title), button('Add a livery', () => setMod({car: car.label, add: title.value})), button('Open the pictures\' folder', guard(() => call('show', {what: 'textures', car: car.label})), 'quiet')),
+      el('div', {class: 'row'}, el('div', {class: 'wide'}, title), button('Add a livery', () => setMod({car: car.label, add: title.value})), button('Open the pictures\' folder', guard(() => show({what: 'textures', car: car.label})), 'quiet')),
       el('h2', {}, `Liveries (${mine.length})`), mine.map(livery),
       mine.length ? el('label', {class: 'tick'}, el('input', {type: 'checkbox', checked: allTextures, onchange: e => { allTextures = e.target.checked; render(); }}), ' Show all textures, not only those of the body') : soft('None yet.')],
     next('modfinish')].flat(4);
@@ -669,7 +671,7 @@ function modFinish() {
     el('h2', {}, 'Make the mod'), M.todo.length ? el('ul', {class: 'todo'}, M.todo.map(t => el('li', {class: 'bad'}, t))) : null,
     el('div', {class: 'row'}, button(M.zip ? 'Make it again' : 'Make the mod', () => run('mod_build'), 'main', {disabled: busy() || M.todo.length > 0})),
     M.zip ? [el('div', {class: 'list'}, el('div', {class: 'item'}, el('span', {class: 'name'}, M.zip.name), el('span', {class: 'soft'}, mb(M.zip.size)))), M.zip.fresh ? null : el('p', {class: 'warn'}, 'You changed something after this was made. Make it again.'),
-      el('div', {class: 'row'}, button('Open its folder', guard(() => call('show', {what: 'dist'})))), soft('It has the name of the mod you imported and takes its place when you install it. The file you imported is not changed. Look at the car in the game before you share it.')] : null,
+      el('div', {class: 'row'}, button('Open its folder', guard(() => show({what: 'dist'})))), soft('It has the name of the mod you imported and takes its place when you install it. The file you imported is not changed. Look at the car in the game before you share it.')] : null,
     soft('Only share it if the car\'s maker allows it.')].flat(4);
 }
 
@@ -791,7 +793,7 @@ function finishStep() {
     el('div', {class: 'row'}, button(P.zips.length ? 'Make them again' : 'Make the mods', () => run('build'), 'main', {disabled: !!stop.length || busy()})),
     soft('It takes the dealer pictures, packs both mods and checks them with the game tools. Allow about ten minutes on a slower computer.'),
     P.zips.length ? [el('h2', {}, 'Your mods'), el('div', {class: 'list'}, P.zips.map(z => el('div', {class: 'item'}, el('span', {class: 'name'}, z.name), el('span', {class: 'soft'}, mb(z.size))))),
-      el('div', {class: 'row'}, button('Open their folder', guard(() => call('show', {what: 'dist'})))), soft('Add a ZIP in the game under Settings, Mods, or with GT Mod Manager. Then look at the car in the game, by day and at night, before you share it.')] : null,
+      el('div', {class: 'row'}, button('Open their folder', guard(() => show({what: 'dist'})))), soft('Add a ZIP in the game under Settings, Mods, or with GT Mod Manager. Then look at the car in the game, by day and at night, before you share it.')] : null,
     P.zips.length ? [el('h2', {}, 'Pictures from the games'), soft('Starts each game for a moment, with only this car as a mod, by day and at night. Your own game folders are left alone.'),
       el('div', {class: 'row'}, button(P.shots.length ? 'Take them again' : 'Take screenshots', () => run('shots'), '', {disabled: busy()}), button('Upload to gtmods.site…', uploadDialog, '', {disabled: busy()})),
       P.shots.length ? el('div', {class: 'shots'}, P.shots.map(x => el('a', {href: file(x.name), target: '_blank'}, el('img', {src: file(x.name), alt: x.name})))) : null,
@@ -843,7 +845,7 @@ async function browse({types, start: from, title, done, back, many}) {
   const load = guard(async path => {
     const d = await call('browse', {path, types}), full = n => d.path.endsWith(d.sep) ? d.path + n : d.path + d.sep + n, take = p => { leave(); done(p); };
     const where = el('input', {value: d.path, 'aria-label': 'Folder', onchange: e => load(e.target.value)});
-    dialog(title, [el('div', {class: 'row'}, button('Up', () => load(d.parent), '', {disabled: !d.parent}), button('Home', () => load(d.home)), d.drives.map(x => button(x, () => load(x))), el('div', {class: 'wide'}, where)),
+    dialog(title, [el('div', {class: 'row'}, button('Up', () => load(d.parent), '', {disabled: !d.parent}), button(d.termux ? 'Downloads' : 'Home', () => load(d.home)), d.termux ? button('Termux', () => load(d.termux)) : null, d.drives.map(x => button(x, () => load(x))), el('div', {class: 'wide'}, where)),
       el('div', {class: 'list', style: 'max-height:56vh'}, d.rows.length ? d.rows.map(r => el('button', {type: 'button', class: 'item', onclick: () => r.dir ? (types === 'dir' && r.project ? take(full(r.name)) : load(full(r.name))) : take(full(r.name))},
         el('span', {class: 'name'}, r.name + (r.dir ? d.sep : '')), el('span', {class: 'soft'}, r.dir ? (r.project ? 'car project' : '') : mb(r.size)))) : el('div', {class: 'item'}, 'Nothing to choose here.')),
       types === 'dir' ? el('div', {class: 'row'}, button('Use this folder', () => take(d.path), 'main')) : null,

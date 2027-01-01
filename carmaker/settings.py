@@ -8,6 +8,29 @@ from pathlib import Path
 DEFAULTS = {'blender': '', 'gt3tool': '', 'gt4tool': '', 'gt3r': '', 'gt4r': '', 'iso3': '', 'iso4': '', 'author': '', 'projects': '', 'recent': []}
 
 
+def android():
+    """Whether this runs in Termux on a phone."""
+    return 'com.termux' in os.environ.get('PREFIX', '')
+
+
+def phone_folder():
+    """The phone's own files, when Termux may see them."""
+    d = Path.home() / 'storage/shared'
+    return d.resolve() if android() and d.is_dir() else None
+
+
+def share(files):
+    """On a phone other apps cannot see Termux's folders: put finished mods into Download too. Gives where, or None."""
+    d = phone_folder()
+    if not d:
+        return None
+    to = d / 'Download' / 'CarModMaker'
+    to.mkdir(parents=True, exist_ok=True)
+    for f in files:
+        shutil.copyfile(f, to / f.name)
+    return 'Download/CarModMaker'
+
+
 def folder():
     if os.environ.get('CARMAKER_CONFIG'):
         return Path(os.environ['CARMAKER_CONFIG'])

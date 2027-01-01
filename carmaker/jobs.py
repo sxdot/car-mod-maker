@@ -334,6 +334,8 @@ class Job:
             warnings=[x.strip() for x in out if re.search(r'\bwarn|\berror|not loaded|\bfail', x, re.I)][:20]), indent=1), encoding='utf-8')
         (p.dir / 'work/built.json').write_text(json.dumps(dict(key=looks.built_key(p))), encoding='utf-8')
         self.step = 'Finished'
+        if not p.app['kit_of']:
+            self.share(p.zips())
 
     # ------------------------------------------------------------------ a finished mod (finished.py): self.project is it
     def _tell(self, what):
@@ -341,6 +343,14 @@ class Job:
             self.step = f'{what}: {name}'
             self.lines.append(f'== {self.step}')
         return tell
+
+    def share(self, files):
+        try:
+            where = settings.share(files)
+        except OSError as e:
+            raise Failed(f'The mod is made, but could not be copied to the phone\'s Download folder: {e.strerror or e}. Is its storage full, or is Termux not allowed to use it?') from e
+        if where:
+            self.lines.append(f'Copied to {where}')
 
     def do_mod_read(self):
         self.project.read(self._tell('Reading the textures'), lambda: self.stopped)
@@ -357,7 +367,9 @@ class Job:
 
     def do_mod_build(self):
         self.step = 'Packing the mod'
-        self.lines.append(f'Made {self.project.build().name}')
+        made = self.project.build()
+        self.lines.append(f'Made {made.name}')
+        self.share([made])
 
     def do_shots(self):
         """Pictures from the games themselves, with a mods folder of their own: the person's games are left alone."""

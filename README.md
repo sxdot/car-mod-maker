@@ -55,6 +55,22 @@ It opens in a window of its own (Edge or Chrome) or in your browser. Open **Sett
 
 Everything is saved as you go, in `CarMods` in your home folder unless you choose another place.
 
+## On an Android phone
+
+1. Install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/) or its [GitHub page](https://github.com/termux/termux-app/releases).
+2. Paste this into Termux, and allow it to use your files when Android asks:
+
+```
+curl -L https://github.com/sxdot/car-mod-maker/releases/download/v0.1.7/car-mod-maker-0.1.7-termux.tar.gz | tar xz
+bash car-mod-maker/install.sh
+```
+
+3. Start it with `car-mod-maker`. It opens in the phone's browser. Keep Termux running, and press **Quit** in the app when you are done.
+
+Finished mods are copied to **Download/CarModMaker**. Changing finished mods works in full, but the lists of donor cars and engine
+sounds need the game tools, which a phone does not have: type a donor's label yourself. New cars from 3D models need Blender.
+`bash car-mod-maker/install.sh --blender` installs it in a small Linux of its own. That is experimental, slow, and takes about 1 GB.
+
 ## Changing a finished mod
 
 **Import a mod (.zip)…** on the first page opens a car mod that is already made, with this app or without it. It needs no

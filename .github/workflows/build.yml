@@ -35,6 +35,16 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: New-Item -ItemType Directory out | Out-Null; Compress-Archive dist/car-mod-maker out/car-mod-maker-${{ matrix.name }}.zip
+      - name: Pack for Termux on Android (plain Python, the same for every phone)
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p termux/car-mod-maker
+          git archive HEAD car-mod-maker.py carmaker carkit licenses README.md LICENSE COPYING | tar -x -C termux/car-mod-maker
+          cp packaging/termux/install.sh termux/car-mod-maker/
+          bash -n termux/car-mod-maker/install.sh
+          python termux/car-mod-maker/car-mod-maker.py --help
+          find termux -name __pycache__ -prune -exec rm -rf {} +
+          tar -C termux -czf out/car-mod-maker-termux.tar.gz car-mod-maker
       - uses: actions/upload-artifact@v4
         with:
           name: car-mod-maker-${{ matrix.name }}

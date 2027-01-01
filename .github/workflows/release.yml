@@ -33,5 +33,6 @@ jobs:
           cd out
           mv car-mod-maker-linux-x86_64.tar.gz "car-mod-maker-$VERSION-linux-x86_64.tar.gz"
           mv car-mod-maker-windows-x64.zip "car-mod-maker-$VERSION-windows-x64.zip"
+          mv car-mod-maker-termux.tar.gz "car-mod-maker-$VERSION-termux.tar.gz"
           sha256sum car-mod-maker-* > SHA256SUMS.txt
           gh release create "v$VERSION" * --target "$commit" --title "Car Mod Maker $VERSION" --notes-file "../docs/release-$VERSION.md"
