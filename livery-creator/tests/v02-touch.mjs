@@ -1,0 +1,14 @@
+import {chromium} from 'playwright';import path from 'node:path';import assert from 'node:assert/strict';import crypto from 'node:crypto';
+const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const ctx=await browser.newContext({viewport:{width:412,height:892},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+const page=await ctx.newPage();await page.goto('file://'+path.resolve('dist/R-Spec-Livery-Creator-V0.2.html'));
+await page.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('Imported'));await page.waitForTimeout(300);
+const canvas=page.locator('#view > canvas'),c=await canvas.boundingBox();const x=c.x+c.width/2,y=c.y+c.height/2;
+const cdp=await ctx.newCDPSession(page),send=(type,pts)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:pts.map(([x,y,id])=>({x,y,id}))});
+const hash=async()=>crypto.createHash('sha256').update(await canvas.screenshot()).digest('hex');
+let a=await hash();
+await send('touchStart',[[x,y,0]]);for(let i=1;i<=10;i++){await send('touchMove',[[x+i*8,y+i*2,0]]);await page.waitForTimeout(12)}await send('touchEnd',[]);await page.waitForTimeout(500);let b=await hash();assert.notEqual(a,b,'touch orbit changes rendered scene');
+await send('touchStart',[[x-25,y,0],[x+25,y,1]]);for(let i=1;i<=8;i++){await send('touchMove',[[x-25-i*5,y,0],[x+25+i*5,y,1]]);await page.waitForTimeout(12)}await send('touchEnd',[]);await page.waitForTimeout(500);let d=await hash();assert.notEqual(b,d,'pinch changes rendered scene');
+await page.getByRole('button',{name:'Side',exact:true}).tap();await page.locator('#addNumber').tap();const cb=await canvas.boundingBox();await page.touchscreen.tap(cb.x+cb.width*.74,cb.y+cb.height*.465);await page.waitForFunction(()=>document.querySelector('#layerCount').textContent==='1');await page.locator('#layerWidth').evaluate(e=>{e.value='0.16';e.dispatchEvent(new Event('change'))});await page.locator('#layerHeight').evaluate(e=>{e.value='0.12';e.dispatchEvent(new Event('change'))});await page.waitForTimeout(350);await page.screenshot({path:'dist/Preview-V02-Mobile-Touch.png'});
+await page.getByRole('button',{name:'Use #bb3529',exact:true}).tap();assert.equal(await page.locator('#hex').inputValue(),'#bb3529');await page.locator('.uv-section summary').tap();await page.getByRole('button',{name:'Texture',exact:true}).tap();assert.match(await page.locator('#uvinfo').innerText(),/No embedded base texture/);
+assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));console.log('PASS: emulated touch single-finger orbit, two-finger pinch, tap decal placement, tap swatch, texture view, responsive width');await browser.close();

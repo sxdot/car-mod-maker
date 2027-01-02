@@ -1,0 +1,18 @@
+import {chromium} from 'playwright';import fs from 'node:fs';import path from 'node:path';import assert from 'node:assert/strict';import {createHash} from 'node:crypto'
+const base=process.env.MM_URL;const key=new URL(base).hash.slice(1),root=new URL(base).origin;
+async function call(name,args={}){const r=await fetch(root+'/api/'+name,{method:'POST',headers:{'X-Key':key,'Content-Type':'application/json'},body:JSON.stringify(args)});const j=await r.json();assert.ok(r.ok,JSON.stringify(j));return j}
+const original=path.resolve('assets/Studio-01.glb'),bytes=fs.readFileSync(original),sha=createHash('sha256').update(bytes).digest('hex');
+const projects=path.resolve(process.env.MM_PROJECTS||'../review/test-projects');fs.mkdirSync(projects,{recursive:true})
+await call('settings',{projects,author:'Regression test'});
+let s=await call('new',{source:original,title:'Livery Handoff Fixture'});
+async function waitJob(){for(let i=0;i<180;i++){const s=await call('progress');if(s.state!=='running'){console.log('Job:',s.state,s.lines?.slice(-5));return s}await new Promise(r=>setTimeout(r,500))}throw Error('Import job timed out')}
+let result=await waitJob();assert.equal(result.state,'done',JSON.stringify(result));s=await call('state');assert.ok(s.project.imported);
+const copied=fs.readFileSync(path.join(s.project.dir,s.project.doc.source.file));assert.deepEqual(copied,bytes)
+const r=await fetch(root+'/file/livery-source?key='+key);assert.equal(r.status,200);assert.deepEqual(Buffer.from(await r.arrayBuffer()),bytes)
+const b=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});const p=await b.newPage({viewport:{width:1440,height:900},acceptDownloads:true});
+const errors=[];p.on('pageerror',e=>errors.push(e.message));
+await p.goto(base);await p.locator('#steps button').first().waitFor();for(const tab of await p.locator('#steps button').all()){await tab.click();await p.locator('#panel').waitFor();assert.ok((await p.locator('#panel').innerText()).length>20)}await p.locator('#steps button').nth(6).click();await p.getByRole('button',{name:'Open Livery Creator'}).waitFor();await p.screenshot({path:'../review/Preview-V03-Imported-ModMaker.png'});await p.getByRole('button',{name:'Open Livery Creator'}).click();const editor=await (await p.locator('#livery-frame').elementHandle()).contentFrame();await editor.waitForFunction(()=>document.querySelector('#status')?.textContent.startsWith('Imported'))
+await editor.locator('#fromModMaker').click();await editor.waitForFunction(()=>document.querySelector('#vehicle').textContent==='Mod-Maker-car');assert.match(await editor.locator('#status').innerText(),new RegExp(sha.slice(0,12)));
+await editor.getByRole('button',{name:'Use #275b9e',exact:true}).click();const download=p.waitForEvent('download');await editor.locator('#export').click();const out=path.resolve('../review/handoff-paint.glb');await (await download).saveAs(out);
+await p.screenshot({path:'../review/Preview-V03-Handoff.png'});await p.locator('#b-livery').click();assert.ok(await p.locator('#steps button').count()>=7);assert.deepEqual(fs.readFileSync(original),bytes);assert.deepEqual(fs.readFileSync(path.join(s.project.dir,s.project.doc.source.file)),bytes)
+await call('close');await call('new',{source:out,title:'Livery Export Fixture'});result=await waitJob();assert.equal(result.state,'done',JSON.stringify(result));assert.ok((await call('state')).project.imported);assert.deepEqual(errors,[]);await b.close();console.log('PASS: real Mod Maker Blender import, exact authenticated read-only GLB handoff, tint export, new Mod Maker project import, source hashes unchanged');

@@ -288,7 +288,7 @@ def handler(app):
         def log_message(self, *a):
             pass
 
-        def _send(self, code, body, kind='application/json'):
+        def _send(self, code, body, kind='application/json', *, livery=False):
             if not isinstance(body, bytes):
                 body = json.dumps(body).encode()
             self.send_response(code)
@@ -296,7 +296,11 @@ def handler(app):
             self.send_header('Content-Length', str(len(body)))
             self.send_header('Cache-Control', 'no-store')
             self.send_header('X-Content-Type-Options', 'nosniff')
-            self.send_header('Content-Security-Policy', "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; frame-ancestors 'none'")
+            policy = "default-src 'self'; img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; connect-src 'self' blob:; frame-ancestors 'none'"
+            if livery:
+                # Only the dedicated editor page may be framed by this very same origin.
+                policy = policy.replace("frame-ancestors 'none'", "frame-ancestors 'self'").replace("connect-src 'self' blob:", "connect-src 'self' blob: data:").replace("default-src 'self';", "default-src 'self'; worker-src 'self' blob:; script-src 'self' 'wasm-unsafe-eval';")
+            self.send_header('Content-Security-Policy', policy)
             self.end_headers()
             self.wfile.write(body)
 
@@ -319,10 +323,40 @@ def handler(app):
             if name not in {f.name for f in WEB.iterdir()}:
                 return self._send(404, {'error': 'not found'})
             app.seen.set()
-            self._send(200, (WEB / name).read_bytes(), TYPES.get(Path(name).suffix, 'application/octet-stream'))
+            self._send(200, (WEB / name).read_bytes(), TYPES.get(Path(name).suffix, 'application/octet-stream'), livery=name == 'livery.html')
 
         def _file(self, what):
             p = app.project
+            if what == 'livery-source':
+                # Read-only handoff of an exact GLB; never accept a client filesystem path.
+                limit = 160 * 1024 * 1024
+                try:
+                    with app.lock:
+                        f, directory = None, None
+                        if app.mod:
+                            directory = app.mod.dir
+                            f = app.mod.file('view')
+                        elif p:
+                            directory = p.dir
+                            original = (p.dir / p.doc['source']['file']).resolve()
+                            if original.is_relative_to(p.dir.resolve()) and original.suffix.lower() == '.glb' and original.is_file():
+                                f = original
+                            else:
+                                f = p.dir / 'work/view.glb'
+                        f = f.resolve() if f else None
+                        if not f or not directory or not f.is_relative_to(directory.resolve()) or not f.is_file() or f.suffix.lower() != '.glb':
+                            return self._send(404, {'error': 'Open an imported car in Mod Maker first, or import a GLB directly.'})
+                        if f.stat().st_size > limit:
+                            return self._send(413, {'error': 'GLB exceeds the editor 160 MiB limit.'})
+                        with f.open('rb') as source:
+                            data = source.read(limit + 1)
+                    if len(data) > limit:
+                        return self._send(413, {'error': 'GLB exceeds the editor 160 MiB limit.'})
+                    if data[:4] != b'glTF':
+                        return self._send(400, {'error': 'The selected source is not a GLB.'})
+                except (OSError, RuntimeError, KeyError, ValueError):
+                    return self._send(404, {'error': 'The selected GLB could not be read.'})
+                return self._send(200, data, 'model/gltf-binary')
             kind, _, rest = what.partition('/')
             if app.mod and kind in ('mod-texture', 'mod-livery') and rest.count('/') == 1:
                 f = (app.mod.texture if kind == 'mod-texture' else app.mod.taken_picture)(*rest.split('/'))

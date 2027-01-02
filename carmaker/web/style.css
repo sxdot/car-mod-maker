@@ -62,3 +62,13 @@ table.gears{width:100%;font-size:13.5px;margin:10px 0}table.gears td,table.gears
 .partrow{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}.partrow .row{margin:2px 0;flex-wrap:nowrap}.partrow .tick{margin:0}.partrow input.revs{width:84px;flex:none}
 table.susp input{min-width:0;padding:4px 6px}table.susp td{padding:3px 4px}table.susp td:first-child{min-width:110px}details>summary{cursor:pointer;margin:8px 0;font-weight:600}
 @media(max-width:600px){header{padding:6px 8px;gap:4px}#title{max-width:45vw}header nav{order:9;width:100%;flex-wrap:nowrap;overflow-x:auto}header nav button{white-space:nowrap;padding:8px 10px}#panel{padding:12px 12px 48px}body:not(.home) #panel{height:58%}button{min-height:38px}.fields,.partrow{grid-template-columns:1fr}input:not([type=checkbox]):not([type=color]):not([type=range]),select,textarea{font-size:16px}table.susp td:first-child{min-width:84px}#stage-tools button{padding:4px 8px;min-height:0;font-size:13px}#hint{display:none}dialog{width:98vw;max-height:94vh;padding:12px}}
+
+/* V0.3 workspace: keeps the original Mod Maker UI mounted. */
+#livery-workspace{flex:1;min-height:0;display:flex;background:var(--bg)}
+#livery-frame{border:0;width:100%;height:100%;min-height:0;background:var(--bg)}
+body.livery-open>main{display:none}
+body.livery-open #steps{display:none}
+@media(max-width:600px){body.livery-open>header{gap:3px;padding:5px 8px}body.livery-open #title{max-width:150px;font-size:13px}body.livery-open #b-livery{font-size:13px;padding:5px 8px}}
+@media(max-width:600px){
+ body.livery-open #b-home,body.livery-open #b-settings,body.livery-open #b-quit{display:none}
+}

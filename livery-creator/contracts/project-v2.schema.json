@@ -1,0 +1,186 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "R-Spec Livery Creator project interchange v2 (not a native game format)",
+  "type": "object",
+  "required": [
+    "format",
+    "version",
+    "source",
+    "colors",
+    "layers"
+  ],
+  "properties": {
+    "format": {
+      "const": "rspec-livery-project"
+    },
+    "version": {
+      "const": 2
+    },
+    "source": {
+      "type": "object",
+      "required": [
+        "sha256",
+        "name"
+      ],
+      "properties": {
+        "sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$"
+        },
+        "name": {
+          "type": "string"
+        }
+      }
+    },
+    "colors": {
+      "type": "object",
+      "patternProperties": {
+        "^[0-9]+$": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        }
+      },
+      "additionalProperties": false
+    },
+    "layers": {
+      "type": "array",
+      "maxItems": 80,
+      "items": {
+        "$ref": "#/$defs/layer"
+      }
+    }
+  },
+  "$defs": {
+    "layer": {
+      "type": "object",
+      "required": [
+        "id",
+        "label",
+        "type",
+        "text",
+        "color",
+        "background",
+        "width",
+        "height",
+        "opacity",
+        "rotation",
+        "visible",
+        "mesh",
+        "position",
+        "normal",
+        "euler"
+      ],
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "type": {
+          "enum": [
+            "number",
+            "stripe",
+            "decal",
+            "image"
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "color": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "background": {
+          "type": "string",
+          "pattern": "^#[0-9a-fA-F]{6}$"
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 2
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0.02,
+          "maximum": 2
+        },
+        "opacity": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "rotation": {
+          "type": "number",
+          "minimum": -360,
+          "maximum": 360
+        },
+        "visible": {
+          "type": "boolean"
+        },
+        "mesh": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "position": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": -1000000,
+            "exclusiveMaximum": 1000000
+          }
+        },
+        "normal": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": -1000000,
+            "exclusiveMaximum": 1000000
+          }
+        },
+        "euler": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {
+            "type": "number",
+            "exclusiveMinimum": -1000000,
+            "exclusiveMaximum": 1000000
+          }
+        },
+        "image": {
+          "type": "string"
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "type": {
+                "const": "image"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "image"
+            ],
+            "properties": {
+              "image": {
+                "pattern": "^data:image/(png|jpeg|webp);base64,",
+                "maxLength": 3000000
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}
