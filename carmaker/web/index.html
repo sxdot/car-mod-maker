@@ -13,6 +13,7 @@
   <nav id="steps" aria-label="Steps"></nav>
   <span class="grow"></span>
   <button id="b-home" class="quiet">Cars</button>
+  <button id="b-livery" class="quiet" aria-pressed="false">Livery Creator</button>
   <button id="b-settings" class="quiet">Settings</button>
   <button id="b-quit" class="quiet">Quit</button>
 </header>
@@ -24,6 +25,9 @@
   </section>
   <aside id="panel"></aside>
 </main>
+<section id="livery-workspace" aria-label="Livery Creator" hidden>
+  <iframe id="livery-frame" title="Livery Creator workspace" referrerpolicy="no-referrer"></iframe>
+</section>
 <div id="job" hidden></div>
 <div id="toast" role="status" hidden></div>
 <dialog id="dialog"></dialog>

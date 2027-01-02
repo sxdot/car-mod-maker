@@ -1,0 +1,14 @@
+import {chromium} from 'playwright';import path from 'node:path';import assert from 'node:assert/strict';import crypto from 'node:crypto';
+const browser=await chromium.launch({headless:true,...(process.env.CHROMIUM_PATH?{executablePath:process.env.CHROMIUM_PATH}:{}),args:['--no-sandbox','--use-angle=swiftshader','--enable-unsafe-swiftshader']});
+const ctx=await browser.newContext({viewport:{width:412,height:892},isMobile:true,hasTouch:true,deviceScaleFactor:1});
+const page=await ctx.newPage();await page.goto(process.env.MM_URL);await page.locator('#b-livery').tap();const editor=await (await page.locator('#livery-frame').elementHandle()).contentFrame();
+await editor.waitForFunction(()=>document.querySelector('#status').textContent.startsWith('Imported'));await page.waitForTimeout(300);
+const canvas=editor.locator('#view > canvas'),c=await canvas.boundingBox();const x=c.x+c.width/2,y=c.y+c.height/2;
+const cdp=await ctx.newCDPSession(page),send=(type,pts)=>cdp.send('Input.dispatchTouchEvent',{type,touchPoints:pts.map(([x,y,id])=>({x,y,id}))});
+const hash=async()=>crypto.createHash('sha256').update(await canvas.screenshot()).digest('hex');
+let a=await hash();
+await send('touchStart',[[x,y,0]]);for(let i=1;i<=10;i++){await send('touchMove',[[x+i*8,y+i*2,0]]);await page.waitForTimeout(12)}await send('touchEnd',[]);await page.waitForTimeout(500);let b=await hash();assert.notEqual(a,b,'touch orbit changes rendered scene');
+await send('touchStart',[[x-25,y,0],[x+25,y,1]]);for(let i=1;i<=8;i++){await send('touchMove',[[x-25-i*5,y,0],[x+25+i*5,y,1]]);await page.waitForTimeout(12)}await send('touchEnd',[]);await page.waitForTimeout(500);let d=await hash();assert.notEqual(b,d,'pinch changes rendered scene');
+await editor.getByRole('button',{name:'Side',exact:true}).tap();await editor.locator('#addNumber').tap();const cb=await canvas.boundingBox();await page.touchscreen.tap(cb.x+cb.width*.74,cb.y+cb.height*.465);await editor.waitForFunction(()=>document.querySelector('#layerCount').textContent==='1');await editor.locator('#layerWidth').evaluate(e=>{e.value='0.16';e.dispatchEvent(new Event('change'))});await editor.locator('#layerHeight').evaluate(e=>{e.value='0.12';e.dispatchEvent(new Event('change'))});await page.waitForTimeout(350);await page.screenshot({path:'../review/Preview-V03-Mobile.png'});
+await editor.getByRole('button',{name:'Use #bb3529',exact:true}).tap();assert.equal(await editor.locator('#hex').inputValue(),'#bb3529');await editor.locator('.uv-section summary').tap();await editor.getByRole('button',{name:'Texture',exact:true}).tap();assert.match(await editor.locator('#uvinfo').innerText(),/No embedded base texture/);
+assert.ok(await editor.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1));console.log('PASS: emulated touch single-finger orbit, two-finger pinch, tap decal placement, tap swatch, texture view, responsive width');await browser.close();

@@ -1013,6 +1013,55 @@ class Server(Temp):
         self.assertEqual(self.ask('/../server.py')[0], 404)
         self.assertEqual(self.ask('/app.js')[0], 200)
 
+    def test_livery_workspace_and_read_only_source(self):
+        key = self.app.key
+        self.assertEqual(self.ask('/livery.html')[0], 200)
+        self.assertEqual(self.ask('/livery.js')[0], 200)
+        self.assertEqual(self.ask('/livery.css')[0], 200)
+        self.assertEqual(self.ask('/file/livery-source')[0], 403)
+        self.assertEqual(self.ask('/file/livery-source?key=' + key)[0], 404)
+        p = self.make()
+        source = p.dir / p.doc['source']['file']
+        source.write_bytes(b'glTF' + b'fixture')
+        self.app.opened(p)
+        self.assertEqual(self.ask('/file/livery-source?key=' + key), (200, source.read_bytes()))
+        self.assertEqual(source.read_bytes(), b'glTFfixture')
+        self.assertEqual(self.ask('/file/livery-source?key=' + key, Host='evil.example')[0], 403)
+        with urllib.request.urlopen(self.url + '/livery.html') as r:
+            self.assertIn("frame-ancestors 'self'", r.headers['Content-Security-Policy'])
+            self.assertIn("'wasm-unsafe-eval'", r.headers['Content-Security-Policy'])
+        with urllib.request.urlopen(self.url + '/') as r:
+            self.assertIn("frame-ancestors 'none'", r.headers['Content-Security-Policy'])
+            self.assertNotIn("'wasm-unsafe-eval'", r.headers['Content-Security-Policy'])
+
+    def test_livery_source_rejects_invalid_large_and_external_files(self):
+        key = self.app.key
+        path = '/file/livery-source?key=' + key
+        p = self.make()
+        self.app.opened(p)
+        source = p.dir / p.doc['source']['file']
+        source.write_bytes(b'not a GLB')
+        self.assertEqual(self.ask(path)[0], 400)
+        with source.open('wb') as f:
+            f.truncate(160 * 1024 * 1024 + 1)
+        self.assertEqual(self.ask(path)[0], 413)
+        source.unlink()
+        fallback = p.dir / 'work/view.glb'
+        fallback.parent.mkdir(exist_ok=True)
+        fallback.write_bytes(b'glTFfallback')
+        self.assertEqual(self.ask(path), (200, b'glTFfallback'))
+        fallback.unlink()
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as outside:
+            target = Path(outside) / 'outside.glb'
+            target.write_bytes(b'glTFprivate')
+            try:
+                fallback.symlink_to(target)
+            except (OSError, NotImplementedError):
+                return  # platforms without symlink permission still test size/magic
+            self.assertEqual(self.ask(path)[0], 404)
+
     def test_mistakes_get_words_not_a_crash(self):
         key = {'X-Key': self.app.key}
         for name, body in (('open', {'path': '/nowhere'}), ('change', {}), ('start', {'kind': 'x'}), ('new', {'title': '', 'source': ''}), ('donors', {'game': 'gt3r'})):

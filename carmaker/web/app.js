@@ -38,6 +38,20 @@ const guard = f => async (...a) => { try { return await f(...a); } catch (e) { t
 /* Opens a folder in the file manager. On a phone there is none to open: the app says where it is. */
 const show = async body => { const r = await call('show', body); if (r.said) toast(r.said); };
 let saving = Promise.resolve();
+let liveryOpen = false;
+function toggleLivery(open = !liveryOpen) {
+  liveryOpen = open;
+  const frame = $('livery-frame');
+  if (open && !frame.getAttribute('src')) frame.src = '/livery.html#' + encodeURIComponent(KEY);
+  $('livery-workspace').hidden = !open;
+  document.body.classList.toggle('livery-open', open);
+  $('b-livery').classList.toggle('on', open);
+  $('b-livery').setAttribute('aria-pressed', String(open));
+  $('b-livery').textContent = open ? 'Back to Mod Maker' : 'Livery Creator';
+  if (!open) render();
+}
+$('b-livery').onclick = () => toggleLivery();
+
 /* Changes are sent one after the other, so a slow one can never undo a later one. */
 function change(body, redraw = true) {
   saving = saving.then(async () => { try { got(M ? await call('mod_change', {edit: body}) : await call('change', body)); steps(); if (redraw) render(); else restyle(); } catch (e) { toast(e.message); take(await call('state')); render(); } });
@@ -63,7 +77,7 @@ function steps() {
   }) : []));
   if (P && P.imported) [...$('steps').children].forEach((b, i) => { const [k, name] = all[i]; b.append(`${i + 1} ${name}`); if ((P.todo[k] || []).some(t => t[0])) b.append(el('span', {class: 'mark'}, ' •')); });
 }
-function go(k) { step = k; lampTool = pipeTool = null; ownLook = false; $('panel').scrollTop = 0; render(); }
+function go(k) { if (liveryOpen) toggleLivery(false); step = k; lampTool = pipeTool = null; ownLook = false; $('panel').scrollTop = 0; render(); }
 
 function render() {
   steps();
@@ -562,7 +576,7 @@ function looksStep() {
       T.length ? textureGrid(shown, used, set, t => 'texture/' + encodeURIComponent(t.file)) : null,
       el('div', {class: 'row'}, button('Remove this livery', () => set({remove: true}), 'quiet'))); };
   return [el('h1', {}, 'Liveries and body kits'), el('p', {}, 'Both are optional. GT4 R-Spec shows them in the dealer as one car: liveries beside the paints, and a choice of body kits.'), todo('looks'),
-    el('h2', {}, 'Liveries'), soft('A livery is painted on the pictures of the car\'s textures. GT3 Revisited and GT4 Revisited know liveries too, but do not sell them in their dealers.'),
+    el('h2', {}, 'Liveries'), button('Open Livery Creator', () => toggleLivery(true)), soft('A livery is painted on the pictures of the car\'s textures. GT3 Revisited and GT4 Revisited know liveries too, but do not sell them in their dealers.'),
     el('div', {class: 'row'}, button(T.length ? 'Read the textures again' : 'Get the textures', () => run('textures'), T.length || !P.zips.length ? '' : 'main', {disabled: busy() || !P.zips.length}), T.length ? button('Open their folder', guard(() => show({what: 'textures'}))) : null),
     !P.zips.length ? soft('Make the mods once first (Finish), then come back here.') : T.length ? soft('Copy a picture out of the folder, paint on the copy in any paint program, and choose it below. The "guides" folder shows which part of the car lies where. Keep the shape of the picture. It may be two or four times as large. Assetto Corsa skins (.dds) can be chosen as they are: go by the picture, not the file name.') : null,
     layoutNote(),
@@ -653,7 +667,7 @@ function modPage() {
       soft('For the same car made again and again as separate cars, one for each livery. The app takes their pictures and lays them on this car.'),
       el('div', {class: 'row'}, M.cars.length > 1 ? button('From this mod…', () => takeDialog(car), '', off) : null, button('From another mod (.zip)…', () => browse({types: ['.zip'], start: pictureFrom, title: 'Choose the mod with the livery', done: f => { pictureFrom = f; takeDialog(car, f); }}), '', off),
         button('From a mod\'s folder…', () => browse({types: 'dir', start: pictureFrom, title: 'Choose the mod\'s folder', done: f => { pictureFrom = f; takeDialog(car, f); }}), 'quiet', off)),
-      el('h2', {}, 'Or paint one yourself'), soft('Copy a picture out of the folder, paint on the copy, and choose it below. It may be two or four times as large. Skins in .dds files can be chosen as they are.'),
+      el('h2', {}, 'Or paint one yourself'), button('Open Livery Creator', () => toggleLivery(true)), soft('Copy a picture out of the folder, paint on the copy, and choose it below. It may be two or four times as large. Skins in .dds files can be chosen as they are.'),
       el('div', {class: 'row'}, el('div', {class: 'wide'}, title), button('Add a livery', () => setMod({car: car.label, add: title.value})), button('Open the pictures\' folder', guard(() => show({what: 'textures', car: car.label})), 'quiet')),
       el('h2', {}, `Liveries (${mine.length})`), mine.map(livery),
       mine.length ? el('label', {class: 'tick'}, el('input', {type: 'checkbox', checked: allTextures, onchange: e => { allTextures = e.target.checked; render(); }}), ' Show all textures, not only those of the body') : soft('None yet.')],
@@ -864,6 +878,6 @@ const settingsDialog = guard(async () => {
     soft('These stay on this computer and are never written into a mod, apart from your name.')]);
 });
 $('b-settings').onclick = settingsDialog;
-$('b-home').onclick = guard(async () => { await saving; take(await call('close')); $('job').hidden = true; render(); });
+$('b-home').onclick = guard(async () => { if (liveryOpen) toggleLivery(false); await saving; take(await call('close')); $('job').hidden = true; render(); });
 $('b-quit').onclick = guard(async () => { await saving; await call('quit'); document.body.replaceChildren(el('p', {style: 'margin:40px;font-size:18px'}, 'Car Mod Maker is closed. Your work is saved. You can close this window.')); });
 refresh().catch(e => { document.body.classList.add('home'); $('panel').replaceChildren(el('h1', {}, 'Car Mod Maker'), el('p', {class: 'bad'}, KEY ? e.message : 'Open the app from its own icon: this address is missing its key.')); });

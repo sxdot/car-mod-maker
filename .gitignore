@@ -2,3 +2,10 @@ __pycache__/
 build/
 dist/
 *.pyc
+
+node_modules/
+preview-config/
+preview-projects/
+review/
+
+node_modules

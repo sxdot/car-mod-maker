@@ -108,6 +108,10 @@ Screenshots start each game for a few seconds, with only this car as a mod. Your
 Uploading uses your own gtmods.site account. Your password goes only to the site and is never saved. Nothing is sent
 until you press **Upload**, and a mod you upload is public. If you already have the car there, it gets a new version.
 
+## Livery Creator (development preview)
+
+Open **Livery Creator** in the header or from the Liveries pages to edit a GLB without changing the source. Paint colours, projected decals, racing numbers, stripes, text, layers and editable JSON projects are supported. Native texture replacement remains the original workflow. See [workspace guide and limitations](LIVERY-INTEGRATION.md).
+
 ## What it cannot do yet
 
 - **A wheel that is one piece with the car's body** has to be cut off in Blender first. The app splits only wheels that

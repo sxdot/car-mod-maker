@@ -37,7 +37,7 @@ with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             q = urllib.request.Request(f'{base}/api/{name}', json.dumps(body or {}).encode(), {'X-Key': key})
             return json.load(urllib.request.urlopen(q, timeout=30))
         assert b'Car Mod Maker' in urllib.request.urlopen(base + '/', timeout=30).read()
-        for f in ('app.js', 'viewer.js', 'three.min.js', 'style.css'):
+        for f in ('app.js', 'viewer.js', 'three.min.js', 'style.css', 'livery.html', 'livery.js', 'livery.css'):
             assert len(urllib.request.urlopen(f'{base}/{f}', timeout=30).read()) > 500
         print('version', call('state')['version'])
         assert call('account') == {'user': None}
